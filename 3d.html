@@ -5865,7 +5865,7 @@ function applyTriplanar(mat, tex, scale) {
       .replace('#include <map_fragment>', [
         'vec3 tw = pow(abs(normalize(vWNrm)), vec3(4.0));',
         'tw /= (tw.x + tw.y + tw.z);',
-        'vec3 tp = vWPos * uTriScale;',
+        'vec3 tp = (vWPos + uColOff) * uTriScale;',
         'vec4 tx = texture2D(uTriMap, tp.zy);',
         'vec4 ty = texture2D(uTriMap, tp.xz);',
         'vec4 tz = texture2D(uTriMap, tp.xy);',
@@ -5912,11 +5912,19 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
     shader.uniforms.uNorStr = { value: opts.norStrength === undefined ? 1.0 : opts.norStrength };
     shader.uniforms.uDirt = { value: opts.dirt ? 1.0 : 0.0 };
     shader.uniforms.uPaint = { value: opts.paint ? 1.0 : 0.0 };
+    /* per-instance variation: shared program, different values per mesh (no extra shader compile) */
+    m.userData.u = m.userData.u || {};
+    m.userData.u.uColOff = m.userData.u.uColOff || { value: new THREE.Vector3(0, 0, 0) };
+    m.userData.u.uColTint = m.userData.u.uColTint || { value: new THREE.Vector3(1, 1, 1) };
+    m.userData.u.uDirtAmt = m.userData.u.uDirtAmt || { value: 1.0 };
+    shader.uniforms.uColOff = m.userData.u.uColOff;
+    shader.uniforms.uColTint = m.userData.u.uColTint;
+    shader.uniforms.uDirtAmt = m.userData.u.uDirtAmt;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uTriMap;\nuniform sampler2D uTriNor;\nuniform float uTriScale;\nuniform float uNorStr;\nuniform float uDirt;\nuniform float uPaint;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uTriMap;\nuniform sampler2D uTriNor;\nuniform float uTriScale;\nuniform float uNorStr;\nuniform float uDirt;\nuniform float uPaint;\nuniform vec3 uColOff;\nuniform vec3 uColTint;\nuniform float uDirtAmt;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <map_fragment>', [
         'vec3 tw = pow(abs(normalize(vWNrm)), vec3(4.0));',
         'tw /= (tw.x + tw.y + tw.z);',
@@ -5928,10 +5936,18 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
         'vec3 stoneC = diffuseColor.rgb * (0.45 + 0.85 * triTex.rgb);',
         'diffuseColor.rgb = mix(stoneC, diffuseColor.rgb * (0.35 + 0.95 * triTex.rgb), 0.62);',
         /* painted pigment: Egyptian blue / malachite green / ochre red, only on carved areas */
+        'diffuseColor.rgb *= uColTint;',
         'if (uPaint > 0.5) {',
         '  float pn = fract(sin(dot(floor(vWPos.xz * 0.9) + floor(vWPos.y * 0.7), vec2(12.9898, 78.233))) * 43758.5453);',
         '  vec3 pig = pn < 0.34 ? vec3(0.12, 0.31, 0.61) : (pn < 0.68 ? vec3(0.18, 0.49, 0.36) : vec3(0.65, 0.23, 0.16));',
-        '  float mask = smoothstep(0.42, 0.72, triTex.g) * 0.5;',
+        '  float mp = smoothstep(0.42, 0.72, triTex.g);',
+        /* eroded edges: the pigment boundary is eaten by grain, the interior stays solid */
+        '  float edge = 1.0 - clamp(abs(mp * 2.0 - 1.0) * 2.2, 0.0, 1.0);',
+        '  float gn = fract(sin(dot(floor(vWPos.xz * 26.0) + floor(vWPos.y * 26.0), vec2(41.3, 289.1))) * 43758.5453);',
+        '  float gn2 = fract(sin(dot(floor(vWPos.xz * 7.0) + floor(vWPos.y * 7.0), vec2(9.7, 53.1))) * 24634.6345);',
+        '  float worn = mix(1.0, 0.42 + 0.58 * gn, edge * 0.85);',
+        '  worn *= mix(1.0, 0.55 + 0.45 * gn2, 0.35);',
+        '  float mask = mp * 0.5 * worn;',
         '  diffuseColor.rgb = mix(diffuseColor.rgb, pig * (0.55 + 0.9 * triTex.rgb), mask);',
         '}',
         /* dirt and ambient occlusion rising from the floor */
@@ -5939,7 +5955,7 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
         '  float h = clamp(vWPos.y, 0.0, 3.0);',
         '  float grime = 1.0 - smoothstep(0.0, 1.7, h);',
         '  float down = clamp(-normalize(vWNrm).y, 0.0, 1.0);',
-        '  diffuseColor.rgb *= (1.0 - 0.55 * grime) * (1.0 - 0.25 * down);',
+        '  diffuseColor.rgb *= (1.0 - 0.55 * clamp(grime * uDirtAmt, 0.0, 1.0)) * (1.0 - 0.25 * down);',
         '}'
       ].join('\n'))
       .replace('#include <normal_fragment_maps>', [
@@ -5996,15 +6012,30 @@ function buildEgyptHall() {
     for (let x = -2; x <= 2; x += 4) egyptPiece('way_tile', x, 0.01, z, 0);
   }
 
-  /* ---- hypostyle columns ---- */
+  /* ---- hypostyle columns: every column gets its own UV offset, tint and dirt (deterministic, no rng) ---- */
+  const hash2 = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const columnPiece = (x, z) => {
+    const m = egyptPiece('column_run', x, 0, z, 0);
+    if (!m || !ARCH.col || !ARCH.col.userData) return m;
+    const h1 = hash2(x, z), h2 = hash2(x + 17.3, z - 9.1), h3 = hash2(x - 5.7, z + 23.9);
+    const mat = ARCH.col.clone();
+    mat.userData = { u: { uColOff: { value: new THREE.Vector3(h1 * 7.3, h2 * 3.1, h1 * 5.9) },
+                          uColTint: { value: new THREE.Vector3(1, 1, 1) },
+                          uDirtAmt: { value: 0.45 + h3 * 1.25 } } };
+    const b = 0.92 + h2 * 0.16;          /* brightness +/- 8% */
+    const warm = (h1 - 0.5) * 0.10;      /* colour temperature +/- 5% */
+    mat.userData.u.uColTint.value.set(b * (1 + warm), b, b * (1 - warm));
+    mat.customProgramCacheKey = ARCH.col.customProgramCacheKey;
+    m.material = mat;
+    return m;
+  };
   const colZ = [12, 5, -2, -9, -16];
   colZ.forEach((z) => {
-    [-6.4, 6.4].forEach((x) => egyptPiece('column_run', x, 0, z, 0));
+    [-6.4, 6.4].forEach((x) => columnPiece(x, z));
   });
   /* osiride statues between the far columns */
   [-6.4, 6.4].forEach((x) => {
-    egyptPiece('osiride', x, 0, -19.5, Math.PI);
-    egyptPiece('osiride', x, 0, 15.5, 0);
+    columnPiece(x, -19.5); columnPiece(x, 15.5);
   });
 
   /* ---- side walls ---- */
@@ -7883,6 +7914,133 @@ function updateAmbience(dt) {
   if (AMB.sandT <= 0) { ambSand(); AMB.sandT = 4 + Math.random() * 7; }
 }
 
+/* ---- music: ney melody + oud plucks over the drone, with a combat layer ---- */
+const MUS = { on: false, mode: 'calm', bus: null, nextT: 0, timer: null, step: 0, pulseT: 0, root: 146.83 };
+/* hijaz on D: D Eb F# G A Bb C */
+const HIJAZ = [0, 1, 4, 5, 7, 8, 10, 12];
+
+function musNote(f, t, dur, gain, bright) {
+  const ac = AU3.ac;
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(f * 0.985, t);
+  o.frequency.exponentialRampToValueAtTime(f, t + 0.14);
+  const o2 = ac.createOscillator(); o2.type = 'triangle'; o2.frequency.value = f * 2.004;
+  const vib = ac.createOscillator(); vib.frequency.value = 5.1;
+  const vg = ac.createGain(); vg.gain.value = f * 0.007;
+  vib.connect(vg); vg.connect(o.frequency); vg.connect(o2.frequency);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.16);
+  g.gain.exponentialRampToValueAtTime(gain * 0.72, t + dur * 0.6);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const g2 = ac.createGain(); g2.gain.value = 0.35;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = bright ? 3200 : 1900; lp.Q.value = 0.6;
+  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(MUS.bus);
+  o.start(t); o2.start(t); vib.start(t);
+  o.stop(t + dur + 0.06); o2.stop(t + dur + 0.06); vib.stop(t + dur + 0.06);
+  /* breath through the ney */
+  const n = ac.createBufferSource(); n.buffer = noiseBuffer(ac, 0.6, false);
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f * 3.2; bp.Q.value = 2.2;
+  const ng = ac.createGain();
+  ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(gain * 0.16, t + 0.1);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(dur, 0.7));
+  n.connect(bp); bp.connect(ng); ng.connect(MUS.bus);
+  n.start(t); n.stop(t + 0.7);
+}
+
+function oudPluck(f, t, gain) {
+  const ac = AU3.ac;
+  const o = ac.createOscillator(); o.type = 'triangle'; o.frequency.value = f;
+  const o2 = ac.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = f * 1.005;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(2600, t); lp.frequency.exponentialRampToValueAtTime(700, t + 0.4);
+  const g2 = ac.createGain(); g2.gain.value = 0.3;
+  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(MUS.bus);
+  o.start(t); o2.start(t); o.stop(t + 0.6); o2.stop(t + 0.6);
+}
+
+function warDrum(t, gain) {
+  const ac = AU3.ac;
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(96, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.22);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+  o.connect(g); g.connect(MUS.bus); o.start(t); o.stop(t + 0.45);
+}
+
+function musicTick() {
+  if (!MUS.on || !AU3.ac) return;
+  const ac = AU3.ac;
+  const combat = MUS.mode === 'combat';
+  const lookahead = ac.currentTime + 1.4;
+  let guard = 0;
+  while (MUS.nextT < lookahead && guard++ < 24) {
+    const t = MUS.nextT;
+    const i = MUS.step % 16;
+    /* melody: sparse in calm, denser in combat */
+    const dur = combat ? 0.55 + Math.random() * 0.5 : 1.3 + Math.random() * 1.4;
+    if (!combat || i % 2 === 0) {
+      const pick = HIJAZ[(Math.floor(Math.random() * HIJAZ.length)) % HIJAZ.length];
+      const oct = Math.random() < 0.25 ? 2 : 1;
+      musNote(MUS.root * Math.pow(2, pick / 12) * oct, t, dur, combat ? 0.075 : 0.085, combat);
+    }
+    /* oud on the beat */
+    if (i % 4 === 0) oudPluck(MUS.root * (i % 8 === 0 ? 1 : 1.5) * (Math.random() < 0.3 ? 0.5 : 1), t, 0.10);
+    if (combat && i % 2 === 1) warDrum(t, 0.22);
+    MUS.step++;
+    MUS.nextT = t + (combat ? 0.34 : 0.95 + Math.random() * 0.5);
+  }
+}
+
+function initMusic() {
+  if (MUS.on || !AU3.ac) return;
+  const ac = AU3.ac;
+  const bus = ac.createGain(); bus.gain.value = 0.0001;
+  const dl = ac.createDelay(0.6); dl.delayTime.value = 0.31;
+  const fb = ac.createGain(); fb.gain.value = 0.26;
+  const wet = ac.createGain(); wet.gain.value = 0.30;
+  bus.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(wet); wet.connect(ac.destination);
+  bus.connect(ac.destination);
+  MUS.bus = bus;
+  bus.gain.linearRampToValueAtTime(0.85, ac.currentTime + 4);
+  MUS.on = true; MUS.nextT = ac.currentTime + 1.0;
+  MUS.timer = setInterval(musicTick, 250);
+}
+
+function setMusicMode(m) {
+  if (MUS.mode === m) return;
+  MUS.mode = m;
+  if (!MUS.on) return;
+  const ac = AU3.ac;
+  if (MUS.bus) MUS.bus.gain.linearRampToValueAtTime(m === 'combat' ? 1.0 : 0.8, ac.currentTime + 1.2);
+}
+
+/* the gate: stone grinding on stone, then a metal ring */
+function gateSound() {
+  if (!AU3.ac) return;
+  const ac = AU3.ac, t = ac.currentTime;
+  const n = ac.createBufferSource(); n.buffer = noiseBuffer(ac, 2.2, true);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(180, t); lp.frequency.linearRampToValueAtTime(900, t + 1.6);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.3);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 2.0);
+  n.connect(lp); lp.connect(g); g.connect(ac.destination); n.start(t); n.stop(t + 2.1);
+  [523.25, 784, 1046.5].forEach((f, i) => {
+    const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+    const og = ac.createGain();
+    og.gain.setValueAtTime(0.0001, t + 1.5);
+    og.gain.exponentialRampToValueAtTime(0.12 / (i + 1), t + 1.62);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 3.4);
+    o.connect(og); og.connect(ac.destination); o.start(t + 1.5); o.stop(t + 3.5);
+  });
+}
+
 </script>
 <script>
 /* ظل حورس 3D — المشعل: تلاقيه، تولّعه من مشعل شغال، وبيطفي بعد ٧٥ ثانية */
@@ -8168,6 +8326,12 @@ function updateGate(dt) {
 
 function checkWave(dt) {
   if (typeof updateGate === 'function') updateGate(dt);
+  /* music follows the fight: combat only while something is actually near you */
+  if (typeof setMusicMode === 'function' && typeof ENEMIES !== 'undefined') {
+    let near = false;
+    for (let i = 0; i < ENEMIES.length; i++) { const e = ENEMIES[i]; if (e.alive && Math.hypot(e.x - P.x, e.z - P.z) < 13) { near = true; break; } }
+    setMusicMode(near ? 'combat' : 'calm');
+  }
   if (GAME.state === 'free') { if (P.z < -17.5) doWin(); return; }
   if (GAME.state !== 'play') return;
   if (aliveEnemies() > 0) { GAME.waveT = 0; return; }
@@ -8175,6 +8339,7 @@ function checkWave(dt) {
   if (GAME.waveT < 2.0) return;
   GAME.waveT = 0;
   if (GAME.wave + 1 < WAVES.length) { startWave(GAME.wave + 1); return; }
+  if (typeof setMusicMode === 'function') setMusicMode('calm');
   if (!GAME.weighStarted) {
     GAME.weighStarted = true;
     GAME.state = 'weigh';
@@ -8197,6 +8362,7 @@ function doWin() {
 
 window.__onWeighDone = function () {
   GAME.gateOpen = true;
+  if (typeof gateSound === 'function') gateSound();
   if (window.GATE) window.GATE.target = 1;
   if (typeof SFX3 !== 'undefined' && SFX3.hit) SFX3.hit(true);
   if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.78;
@@ -8252,6 +8418,7 @@ function startGame() {
   document.getElementById('hud').classList.remove('hidden');
   RUNNING = true;
   initAmbience();
+  if (typeof initMusic === 'function') initMusic();
   GAME.state = 'play';
   GAME.t0 = performance.now();
   if (ENEMIES.length === 0) startWave(0);
