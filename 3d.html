@@ -106,7 +106,11 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 @keyframes grain { 0% { transform: translate(0,0); } 33% { transform: translate(-3%,2%); } 66% { transform: translate(2%,-3%); } 100% { transform: translate(0,0); } }
 
 /* respect the notch and the gesture bar */
-#hud { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-inset-right, 0px); }
+#hud { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-inset-right, 0px); padding-left: env(safe-area-inset-left, 0px); }
+#hpwrap { top: calc(14px + env(safe-area-inset-top, 0px)); right: calc(14px + env(safe-area-inset-right, 0px)); }
+#objective { left: calc(14px + env(safe-area-inset-left, 0px)); }
+#waveinfo { right: calc(18px + env(safe-area-inset-right, 0px)); top: calc(58px + env(safe-area-inset-top, 0px)); }
+#subs { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 #buttons { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 #stickzone { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
 #objective { top: calc(10px + env(safe-area-inset-top, 0px)); }
@@ -6793,6 +6797,7 @@ function playerDie() {
   if (p.state === 'dead') return;
   p.state = 'dead';
   playAnim('Death01', { once: true, force: true, fade: 0.1 });
+  if (typeof SFX3 !== 'undefined' && SFX3.death) SFX3.death();
   if (window.__onPlayerDead) window.__onPlayerDead();
 }
 
@@ -6938,7 +6943,9 @@ const SFX3 = {
   hit(heavy) { noise(heavy ? 0.18 : 0.09, heavy ? 0.5 : 0.34, 800); tone(heavy ? 110 : 160, 0.14, 'square', 0.22, 55); },
   hurt() { tone(220, 0.2, 'sawtooth', 0.22, 90); noise(0.12, 0.2, 700); },
   dodge() { noise(0.2, 0.18, 1800); },
-  growl() { tone(90, 0.5, 'sawtooth', 0.18, 55); }
+  growl() { tone(90, 0.5, 'sawtooth', 0.18, 55); },
+  death() { tone(140, 0.7, 'sawtooth', 0.24, 45); noise(0.35, 0.3, 500); },
+  win() { tone(320, 0.5, 'triangle', 0.18, 480); tone(480, 0.7, 'triangle', 0.14, 640); }
 };
 
 /* ---------------- jackal model ---------------- */
@@ -7043,11 +7050,24 @@ function spawnBoss(x, z) {
   return e;
 }
 
+/* clone a skinned GLTF scene with its own bones (SkeletonUtils is not in the bundle) */
+function cloneSkinned(source) {
+  const map = new Map();
+  const clone = source.clone(true);
+  (function walk(a, b) { map.set(a, b); for (let i = 0; i < a.children.length; i++) walk(a.children[i], b.children[i]); })(source, clone);
+  source.traverse((n) => {
+    if (!n.isSkinnedMesh) return;
+    const c = map.get(n);
+    if (!c) return;
+    const bones = n.skeleton.bones.map((b) => map.get(b) || b);
+    c.bind(new THREE.Skeleton(bones, n.skeleton.boneInverses), n.bindMatrix);
+  });
+  return clone;
+}
+
 function attachAnubis(e) {
-  const loader = new THREE.GLTFLoader();
-  loader.load(window.__GLB, (gltf) => {
+  const build = (root, anims) => {
     if (!e.obj.parent) return;
-    const root = gltf.scene;
     root.scale.setScalar(1.62 * (e.scale || 1));
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2b1f16, roughness: 0.7, metalness: 0.16, envMapIntensity: 1.1 });
     root.traverse((o) => {
@@ -7084,9 +7104,15 @@ function attachAnubis(e) {
       chest.add(collar);
     }
     e.mixer = new THREE.AnimationMixer(root);
-    gltf.animations.forEach((c) => { e.actions[c.name] = e.mixer.clipAction(c); });
+    (anims || []).forEach((c) => { e.actions[c.name] = e.mixer.clipAction(c); });
     eAnim(e, 'Idle_Loop');
     e.obj.add(root);
+  };
+  if (window.__ANUBIS_RAW) { build(cloneSkinned(window.__ANUBIS_RAW), window.__ANUBIS_ANIMS || []); return; }
+  new THREE.GLTFLoader().load(window.__GLB, (gltf) => {
+    window.__ANUBIS_RAW = gltf.scene;
+    window.__ANUBIS_ANIMS = gltf.animations || [];
+    build(cloneSkinned(gltf.scene), window.__ANUBIS_ANIMS);
   }, undefined, () => {});
 }
 
@@ -7877,6 +7903,7 @@ function checkWave(dt) {
 
 function doWin() {
   if (GAME.state === 'win') return;
+  if (typeof SFX3 !== 'undefined' && SFX3.win) SFX3.win();
   GAME.state = 'win';
   const mins = Math.floor((performance.now() - GAME.t0) / 60000);
   const secs = Math.floor(((performance.now() - GAME.t0) % 60000) / 1000);
