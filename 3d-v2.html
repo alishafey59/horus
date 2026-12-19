@@ -5354,7 +5354,7 @@ function addTorchLight(x, y, z) {
   scene.add(l);
   TORCH_LIGHTS.push(l);
   /* the first four braziers also throw real shadows (one spot each, so one shadow map each) */
-  if (TORCH_LIGHTS.length <= 2) {
+  if (TORCH_LIGHTS.length <= 1) {
     const sp = new THREE.SpotLight(0xff8a3c, 7.0, 11, 1.02, 0.55, 1.6);
     sp.position.set(x, y, z);
     sp.target.position.set(x * 1.7, 0, z + (z > 0 ? -3.2 : 3.2));
@@ -5947,11 +5947,12 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
     shader.uniforms.uColTint = { value: opts.colTint || new THREE.Vector3(1, 1, 1) };
     shader.uniforms.uDirtAmt = { value: opts.dirtAmt === undefined ? 1.0 : opts.dirtAmt };
     shader.uniforms.uFloor = { value: opts.floor ? 1.0 : 0.0 };
+    shader.uniforms.uSoot = { value: opts.soot ? 1.0 : 0.0 };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uTriMap;\nuniform sampler2D uTriNor;\nuniform float uTriScale;\nuniform float uNorStr;\nuniform float uDirt;\nuniform float uPaint;\nuniform vec3 uColOff;\nuniform vec3 uColTint;\nuniform float uDirtAmt;\nuniform float uFloor;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uTriMap;\nuniform sampler2D uTriNor;\nuniform float uTriScale;\nuniform float uNorStr;\nuniform float uDirt;\nuniform float uPaint;\nuniform vec3 uColOff;\nuniform vec3 uColTint;\nuniform float uDirtAmt;\nuniform float uFloor;\nuniform float uSoot;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <map_fragment>', [
         'vec3 tw = pow(abs(normalize(vWNrm)), vec3(4.0));',
         'tw /= (tw.x + tw.y + tw.z);',
@@ -5974,12 +5975,14 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
         '  float gn2 = fract(sin(dot(floor(vWPos.xz * 7.0) + floor(vWPos.y * 7.0), vec2(9.7, 53.1))) * 24634.6345);',
         '  float worn = mix(1.0, 0.34 + 0.62 * gn, edge * 0.9);',
         '  worn *= mix(1.0, 0.48 + 0.52 * gn2, 0.45);',
+        '  float peel = fract(sin(dot(floor(vWPos.xz * 1.1) + floor(vWPos.y * 1.3), vec2(23.3, 71.9))) * 31517.31);',
+        '  mp *= smoothstep(0.18, 0.42, peel + 0.18);',
         '  float mask = mp * 0.5 * worn;',
         '  diffuseColor.rgb = mix(diffuseColor.rgb, pig * (0.55 + 0.9 * triTex.rgb), mask);',
         /* the pigment bleeds past its edge and thins out: a soft, uneven halo */
         '  float bleed = smoothstep(0.30, 0.62, triTex.g) * (1.0 - mp);',
         '  bleed *= 0.22 + 0.30 * gn2;',
-        '  diffuseColor.rgb = mix(diffuseColor.rgb, pig * 0.85, bleed);',
+        '  diffuseColor.rgb = mix(diffuseColor.rgb, pig * 0.62, bleed * 0.7);',
         '}',
         /* dirt and ambient occlusion rising from the floor */
         'if (uDirt > 0.5) {',
@@ -6004,13 +6007,13 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
 
 function initArchMats() {
   if (ARCH.wall) return;
-  ARCH.wall = archMat('tex_arch_wall.jpg', 'tex_nor_wall.jpg', 1.2, 0xffffff, 0.88, { dirt: true, norStrength: 1.0 });
+  ARCH.wall = archMat('tex_arch_wall.jpg', 'tex_nor_wall.jpg', 1.2, 0xd8d2c8, 0.90, { dirt: true, norStrength: 1.0, soot: true });
   ARCH.col = archMat('tex_arch_col.jpg', 'tex_nor_col.jpg', 1.2, 0xc9a189, 0.80, { dirt: true, norStrength: 1.0 });
   ARCH.floor = archMat('tex_arch_floor.jpg', 'tex_nor_floor.jpg', 2.0, 0x8b8377, 0.94, { dirt: true, norStrength: 0.9, floor: true });
   ARCH.dark = archMat('tex_arch_dark.jpg', null, 1.0, 0x9c9c9c, 0.58, { env: 1.2 });
   ARCH.ext = archMat('tex_arch_ext.jpg', null, 1.6, 0xd8d2c6, 0.88, { dirt: true });
-  ARCH.relief = archMat('tex_arch_relief.jpg', 'tex_nor_relief.jpg', 1.8, 0xe8dcc2, 0.84, { paint: true, norStrength: 1.5 });
-  ARCH.lime = archMat('tex_arch_wall.jpg', 'tex_nor_wall.jpg', 1.2, 0xf2ead8, 0.9, { dirt: true, norStrength: 0.8 });
+  ARCH.relief = archMat('tex_arch_relief.jpg', 'tex_nor_relief.jpg', 1.8, 0xd8ccb2, 0.86, { paint: true, norStrength: 1.5, soot: true });
+  ARCH.lime = archMat('tex_arch_wall.jpg', 'tex_nor_wall.jpg', 1.2, 0xd9d0bc, 0.92, { dirt: true, norStrength: 0.8, soot: true });
 }
 function matFor(name) {
   if (!ARCH.wall) return EGYPT_MAT;
@@ -6105,6 +6108,29 @@ function buildEgyptHall() {
   [-6.4, 6.4].forEach((x) => {
     columnPiece(x, -19.5); columnPiece(x, 15.5);
   });
+
+  /* ---- ceiling: dark stone, faint gold stars (never lit by the hall, so it stays a shadow) ---- */
+  (function ceiling() {
+    const c = document.createElement('canvas'); c.width = c.height = 512;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000000'; g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 260; i++) {
+      const x = Math.random() * 512, y = Math.random() * 512, r = 0.7 + Math.random() * 1.9;
+      g.fillStyle = 'rgba(226,186,96,' + (0.35 + Math.random() * 0.55) + ')';
+      g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 5);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x0b0907, roughness: 0.98, metalness: 0.0,
+      emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.30
+    });
+    const ceil = new THREE.Mesh(new THREE.BoxGeometry(24, 0.5, 40), mat);
+    ceil.position.set(0, 14.6, -3);
+    ceil.receiveShadow = false;
+    ceil.castShadow = false;   /* deliberately: the moonbeam must still reach the floor */
+    scene.add(ceil);
+  })();
 
   /* ---- side walls ---- */
   for (let z = 14; z >= -18; z -= 4) {
