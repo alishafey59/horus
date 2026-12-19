@@ -64,6 +64,15 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 .btn.atk{width:84px;height:84px;right:6px;bottom:6px;background:linear-gradient(180deg,#ffdf9c,#e0a53f)}
 .btn.heavy{width:68px;height:68px;right:92px;bottom:0}
 .btn.dodge{width:60px;height:60px;right:2px;bottom:94px}
+@media (max-width:340px){
+  #objective{font-size:11px;max-width:58vw;line-height:1.25}
+  #waveinfo{font-size:10px;max-width:46vw;top:96px;right:10px}
+  #bossname{font-size:11px}
+  #subs{font-size:12px;max-width:92vw}
+  #bossbar{width:74%;bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+  #hpwrap{max-width:46vw;top:10px;right:10px}
+  #objective{top:10px;left:10px;padding:6px 10px}
+}
 @media (max-height:420px){#stickbase{left:56px;bottom:46px;width:108px;height:108px}#stickknob{width:48px;height:48px}
   #buttons{transform:scale(.86);transform-origin:bottom right;right:10px;bottom:10px}}
 
@@ -5892,6 +5901,15 @@ function buildEgyptHall() {
   egyptPiece('colossus', -9.2, 0, -18.4, Math.PI * 0.08);
   egyptPiece('colossus', 9.2, 0, -18.4, -Math.PI * 0.08);
 
+  /* ---- the gate leaves: they swing open when the weighing is done ---- */
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x6b5334, roughness: 0.55, metalness: 0.35, envMapIntensity: 1.2 });
+  const doorGeo = new THREE.BoxGeometry(1.55, 4.4, 0.22);
+  const dL = new THREE.Mesh(doorGeo, doorMat); dL.position.set(-0.78, 2.2, -20.35);
+  const dR = new THREE.Mesh(doorGeo, doorMat); dR.position.set(0.78, 2.2, -20.35);
+  dL.castShadow = dR.castShadow = true; dL.receiveShadow = dR.receiveShadow = true;
+  scene.add(dL); scene.add(dR);
+  window.GATE = { left: dL, right: dR, open: 0, target: 0, lx: -0.78, rx: 0.78 };
+
   /* ---- braziers along the way, each with its own warm light ---- */
   window.FLAME_SPOTS = [];
   const brazierZ = [10, 2, -6, -14];
@@ -5991,8 +6009,8 @@ function loadStatues() {
     const names = []; gltf.scene.traverse((o) => { if (o.isMesh) names.push(o.name); });
     console.log('STATUES loaded: ' + names.join(','));
     const spots = [
-      ['sekhmet', 4.7, 10.0, -1.15],
-      ['ramesses', -4.7, -14.0, 1.15]
+      ['sekhmet', 2.5, 0.6, -Math.PI / 2],
+      ['ramesses', -2.5, -12.6, Math.PI / 2]
     ];
     gltf.scene.traverse((o) => {
       if (!o.isMesh) return;
@@ -7781,7 +7799,7 @@ function bindBtn(id, key) {
   const up = (e) => { e.preventDefault(); el.classList.remove('down'); IN[key] = false; };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
-  el.addEventListener('pointerleave', up);
+  if (key !== 'heavy' && key !== 'rage') el.addEventListener('pointerleave', up);
 }
 bindBtn('btnAtk', 'atk');
 bindBtn('btnHeavy', 'heavy');
@@ -7830,7 +7848,17 @@ function aliveEnemies() {
   return n;
 }
 
+function updateGate(dt) {
+  const g = window.GATE;
+  if (!g) return;
+  const k = 1 - Math.pow(0.001, dt);
+  g.open += (g.target - g.open) * k;
+  g.left.position.x = g.lx - g.open * 1.45;
+  g.right.position.x = g.rx + g.open * 1.45;
+}
+
 function checkWave(dt) {
+  if (typeof updateGate === 'function') updateGate(dt);
   if (GAME.state === 'free') { if (P.z < -17.5) doWin(); return; }
   if (GAME.state !== 'play') return;
   if (aliveEnemies() > 0) { GAME.waveT = 0; return; }
@@ -7859,6 +7887,8 @@ function doWin() {
 
 window.__onWeighDone = function () {
   GAME.gateOpen = true;
+  if (window.GATE) window.GATE.target = 1;
+  if (typeof SFX3 !== 'undefined' && SFX3.hit) SFX3.hit(true);
   if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.78;
   if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 1.0;
   GAME.state = 'free';
