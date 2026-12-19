@@ -666,6 +666,195 @@ for (let i = 0; i < 6; i++) {
 
 </script>
 <script>
+/* ظل حورس 3D — face: painted likeness texture for Khensu (no photo pasted) */
+'use strict';
+
+function makeFaceTexture() {
+  const W = 256, H = 288;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+
+  // ---- skin base (warm medium brown, from the reference photo) ----
+  const skin = g.createLinearGradient(0, 0, 0, H);
+  skin.addColorStop(0, '#b9835a');
+  skin.addColorStop(0.45, '#c08a5f');
+  skin.addColorStop(0.75, '#a97350');
+  skin.addColorStop(1, '#8d5d3f');
+  g.fillStyle = skin;
+  g.fillRect(0, 0, W, H);
+
+  // cheek + temple shading
+  const sh1 = g.createRadialGradient(W * 0.5, H * 0.55, 10, W * 0.5, H * 0.55, W * 0.62);
+  sh1.addColorStop(0, 'rgba(255,225,190,0.22)');
+  sh1.addColorStop(0.55, 'rgba(160,105,70,0.10)');
+  sh1.addColorStop(1, 'rgba(90,50,30,0.35)');
+  g.fillStyle = sh1;
+  g.fillRect(0, 0, W, H);
+
+  // ---- hair (top, short, dark, slight widow's peak) ----
+  g.fillStyle = '#17100c';
+  g.beginPath();
+  g.moveTo(0, 0);
+  g.lineTo(W, 0);
+  g.lineTo(W, H * 0.17);
+  g.quadraticCurveTo(W * 0.72, H * 0.12, W * 0.56, H * 0.20);
+  g.quadraticCurveTo(W * 0.44, H * 0.10, W * 0.30, H * 0.19);
+  g.quadraticCurveTo(W * 0.12, H * 0.13, 0, H * 0.18);
+  g.closePath();
+  g.fill();
+  // hair texture strokes
+  g.strokeStyle = 'rgba(60,42,30,0.5)'; g.lineWidth = 1.2;
+  for (let i = 0; i < 40; i++) {
+    const x = Math.random() * W, y = Math.random() * H * 0.16;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 8, y + 6 + Math.random() * 8); g.stroke();
+  }
+
+  // ---- brows: thick, straight, dark ----
+  g.fillStyle = '#160f0a';
+  g.beginPath();
+  g.moveTo(W * 0.16, H * 0.315);
+  g.quadraticCurveTo(W * 0.30, H * 0.275, W * 0.44, H * 0.305);
+  g.quadraticCurveTo(W * 0.31, H * 0.30, W * 0.17, H * 0.335);
+  g.closePath(); g.fill();
+  g.beginPath();
+  g.moveTo(W * 0.84, H * 0.315);
+  g.quadraticCurveTo(W * 0.70, H * 0.275, W * 0.56, H * 0.305);
+  g.quadraticCurveTo(W * 0.69, H * 0.30, W * 0.83, H * 0.335);
+  g.closePath(); g.fill();
+
+  // ---- eyes ----
+  function eye(cx, cy, w, h, flip) {
+    // socket shadow
+    g.fillStyle = 'rgba(90,55,35,0.45)';
+    g.beginPath(); g.ellipse(cx, cy - h * 0.9, w * 1.25, h * 1.05, 0, 0, 7); g.fill();
+    // sclera
+    g.fillStyle = '#e8ddcc';
+    g.beginPath(); g.ellipse(cx, cy, w, h, 0, 0, 7); g.fill();
+    // iris
+    g.fillStyle = '#3b2415';
+    g.beginPath(); g.arc(cx, cy + 1, h * 0.95, 0, 7); g.fill();
+    g.fillStyle = '#0d0805';
+    g.beginPath(); g.arc(cx, cy + 1, h * 0.45, 0, 7); g.fill();
+    // highlight
+    g.fillStyle = 'rgba(255,255,255,0.75)';
+    g.beginPath(); g.arc(cx - w * 0.22, cy - h * 0.35, h * 0.22, 0, 7); g.fill();
+    // upper lid (thick, kohl-like)
+    g.strokeStyle = '#140c07'; g.lineWidth = 4.5; g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(cx - w, cy - h * 0.15);
+    g.quadraticCurveTo(cx, cy - h * 1.5, cx + w, cy - h * 0.15);
+    g.stroke();
+    // lower lid
+    g.strokeStyle = 'rgba(120,80,55,0.55)'; g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(cx - w * 0.9, cy + h * 0.5);
+    g.quadraticCurveTo(cx, cy + h * 1.15, cx + w * 0.9, cy + h * 0.5);
+    g.stroke();
+  }
+  eye(W * 0.33, H * 0.375, 26, 15);
+  eye(W * 0.67, H * 0.375, 26, 15);
+
+  // ---- nose ----
+  g.fillStyle = 'rgba(120,75,48,0.45)';
+  g.beginPath();
+  g.moveTo(W * 0.5 - 16, H * 0.40);
+  g.quadraticCurveTo(W * 0.5 - 26, H * 0.50, W * 0.5 - 14, H * 0.545);
+  g.lineTo(W * 0.5 + 14, H * 0.545);
+  g.quadraticCurveTo(W * 0.5 + 26, H * 0.50, W * 0.5 + 16, H * 0.40);
+  g.closePath(); g.fill();
+  // bridge highlight
+  g.fillStyle = 'rgba(255,225,190,0.30)';
+  g.beginPath();
+  g.moveTo(W * 0.5 - 5, H * 0.40);
+  g.lineTo(W * 0.5 + 5, H * 0.40);
+  g.lineTo(W * 0.5 + 7, H * 0.53);
+  g.lineTo(W * 0.5 - 7, H * 0.53);
+  g.closePath(); g.fill();
+  // nostrils
+  g.fillStyle = 'rgba(45,25,15,0.75)';
+  g.beginPath(); g.ellipse(W * 0.5 - 13, H * 0.555, 6, 3.4, 0.2, 0, 7); g.fill();
+  g.beginPath(); g.ellipse(W * 0.5 + 13, H * 0.555, 6, 3.4, -0.2, 0, 7); g.fill();
+
+  // ---- moustache + mouth ----
+  g.fillStyle = '#1a120c';
+  g.beginPath();
+  g.moveTo(W * 0.5 - 34, H * 0.615);
+  g.quadraticCurveTo(W * 0.5, H * 0.575, W * 0.5 + 34, H * 0.615);
+  g.quadraticCurveTo(W * 0.5, H * 0.635, W * 0.5 - 34, H * 0.615);
+  g.closePath(); g.fill();
+  // lips
+  g.fillStyle = 'rgba(120,60,48,0.85)';
+  g.beginPath();
+  g.moveTo(W * 0.5 - 26, H * 0.645);
+  g.quadraticCurveTo(W * 0.5, H * 0.625, W * 0.5 + 26, H * 0.645);
+  g.quadraticCurveTo(W * 0.5, H * 0.70, W * 0.5 - 26, H * 0.645);
+  g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(60,30,22,0.6)'; g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(W * 0.5 - 24, H * 0.648);
+  g.quadraticCurveTo(W * 0.5, H * 0.665, W * 0.5 + 24, H * 0.648);
+  g.stroke();
+
+  // ---- thick beard along the jaw and chin ----
+  g.fillStyle = '#1b130d';
+  g.beginPath();
+  g.moveTo(W * 0.06, H * 0.46);
+  g.quadraticCurveTo(W * 0.10, H * 0.80, W * 0.5, H * 0.985);
+  g.quadraticCurveTo(W * 0.90, H * 0.80, W * 0.94, H * 0.46);
+  g.quadraticCurveTo(W * 0.86, H * 0.56, W * 0.74, H * 0.60);
+  g.quadraticCurveTo(W * 0.62, H * 0.66, W * 0.5, H * 0.70);
+  g.quadraticCurveTo(W * 0.38, H * 0.66, W * 0.26, H * 0.60);
+  g.quadraticCurveTo(W * 0.14, H * 0.56, W * 0.06, H * 0.46);
+  g.closePath();
+  g.fill();
+  // beard texture
+  g.strokeStyle = 'rgba(70,50,36,0.55)'; g.lineWidth = 1.1;
+  for (let i = 0; i < 220; i++) {
+    const x = W * 0.08 + Math.random() * W * 0.84;
+    const y = H * 0.56 + Math.random() * H * 0.40;
+    if (Math.abs(x - W * 0.5) < W * 0.2 && y < H * 0.66) continue;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 4, y + 4 + Math.random() * 5); g.stroke();
+  }
+  // moustache-beard join
+  g.fillStyle = '#1b130d';
+  g.beginPath();
+  g.moveTo(W * 0.5 - 30, H * 0.70);
+  g.quadraticCurveTo(W * 0.5, H * 0.74, W * 0.5 + 30, H * 0.70);
+  g.quadraticCurveTo(W * 0.5, H * 0.78, W * 0.5 - 30, H * 0.70);
+  g.closePath(); g.fill();
+
+  // subtle skin pores
+  for (let i = 0; i < 900; i++) {
+    const x = Math.random() * W, y = H * 0.2 + Math.random() * H * 0.8;
+    g.fillStyle = `rgba(${Math.random() > 0.5 ? '255,230,200' : '120,75,50'},${Math.random() * 0.10})`;
+    g.fillRect(x, y, 1.5, 1.5);
+  }
+
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = 4;
+  return t;
+}
+
+/* side/back of the head: hair + skin */
+function makeHeadSideTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#a97350'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#17100c'; g.fillRect(0, 0, 128, 58);
+  for (let i = 0; i < 300; i++) {
+    g.fillStyle = `rgba(${Math.random() > 0.5 ? '255,225,190' : '90,55,35'},${Math.random() * 0.12})`;
+    g.fillRect(Math.random() * 128, 58 + Math.random() * 70, 1.5, 1.5);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  return t;
+}
+
+</script>
+<script>
 /* ظل حورس 3D — player: khensu model, movement, camera, animation */
 'use strict';
 
@@ -687,20 +876,20 @@ function buildKhensu() {
     s.position.set(x, -1.0, 0.06); hips.add(s);
   });
 
-  const kilt = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.62, 0.75, 10, 1, true), MAT.linen);
-  kilt.position.y = 0.42; hips.add(kilt);
-  const kilt2 = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.66, 0.3, 10, 1, true), MAT.linen);
-  kilt2.position.y = 0.1; hips.add(kilt2);
+  const kilt = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.54, 0.7, 10, 1, true), MAT.linen);
+  kilt.position.y = 0.44; hips.add(kilt);
+  const kilt2 = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.58, 0.26, 10, 1, true), MAT.linen);
+  kilt2.position.y = 0.12; hips.add(kilt2);
   const kiltTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.63, 0.68, 0.1, 10, 1, true), MAT.goldDark);
   kiltTrim.position.y = -0.05; hips.add(kiltTrim);
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 0.16, 8), MAT.gold);
   belt.position.y = 0.8; hips.add(belt);
 
   const torso = new THREE.Group(); torso.position.y = 1.1; g.add(torso);
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.95, 0.52), MAT.skin);
-  chest.position.y = 0.48; torso.add(chest);
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.42, 0.2, 10), MAT.gold);
-  collar.position.y = 0.92; torso.add(collar);
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.05, 0.54), MAT.skin);
+  chest.position.y = 0.52; torso.add(chest);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.34, 0.16, 10), MAT.goldDark);
+  collar.position.y = 0.98; torso.add(collar);
   // chest plate + belt strap
   const plate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 0.1), MAT.gold);
   plate.position.set(0, 0.55, 0.26); torso.add(plate);
@@ -708,11 +897,11 @@ function buildKhensu() {
   gem.position.set(0, 0.55, 0.32); torso.add(gem);
   const strap = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, 0.06), MAT.goldDark);
   strap.position.set(-0.18, 0.45, 0.27); strap.rotation.z = 0.5; torso.add(strap);
-  const collar2 = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.34, 0.1, 10), MAT.turq);
-  collar2.position.y = 0.99; torso.add(collar2);
+  const collar2 = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.26, 0.06, 10), MAT.turq);
+  collar2.position.y = 1.03; torso.add(collar2);
   [-1, 1].forEach((s) => {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 0.44), MAT.gold);
-    p.position.set(s * 0.6, 0.84, 0); p.rotation.z = s * 0.2; torso.add(p);
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.4), MAT.gold);
+    p.position.set(s * 0.54, 0.9, 0); p.rotation.z = s * 0.22; torso.add(p);
   });
 
   const armGeo = new THREE.BoxGeometry(0.2, 0.86, 0.22);
@@ -744,25 +933,38 @@ function buildKhensu() {
   weapon.rotation.z = -0.35;
   armR.add(weapon);
 
-  const head = new THREE.Group(); head.position.y = 2.12; g.add(head);
-  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.42), MAT.skin);
+  // ---- head: painted likeness on the face, 3D hair + beard ----
+  const FACE_TEX = makeFaceTexture();
+  const SIDE_TEX = makeHeadSideTexture();
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x17100c, roughness: 0.9, flatShading: true });
+  const faceMat = new THREE.MeshStandardMaterial({ map: FACE_TEX, roughness: 0.78, metalness: 0.02 });
+  const sideMat = new THREE.MeshStandardMaterial({ map: SIDE_TEX, roughness: 0.82 });
+  const skinFlat = new THREE.MeshStandardMaterial({ color: 0xa97350, roughness: 0.8 });
+
+  const head = new THREE.Group(); head.position.y = 2.2; head.scale.setScalar(1.25); g.add(head);
+  const skull = new THREE.Mesh(
+    new THREE.BoxGeometry(0.44, 0.52, 0.44),
+    [sideMat, sideMat, hairMat, skinFlat, faceMat, hairMat]
+  );
   head.add(skull);
-  const nemes = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.66, 0.54), MAT.lapis);
-  nemes.position.set(0, 0.1, -0.06); head.add(nemes);
-  const lappetL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.2), MAT.lapis);
-  lappetL.position.set(-0.3, -0.18, 0.02); head.add(lappetL);
-  const lappetR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.2), MAT.lapis);
-  lappetR.position.set(0.3, -0.18, 0.02); head.add(lappetR);
-  const band = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.09, 0.52), MAT.gold);
-  band.position.set(0, 0.18, -0.04); head.add(band);
-  const face = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.06), new THREE.MeshStandardMaterial({ color: 0xa06a3d, roughness: 0.85, flatShading: true }));
-  face.position.set(0, -0.02, 0.22); head.add(face);
-  [-0.09, 0.09].forEach((x) => {
-    const e = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.03), new THREE.MeshBasicMaterial({ color: 0x1b1108 }));
-    e.position.set(x, 0.02, 0.255); head.add(e);
-  });
-  const beard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.14), MAT.lapis);
-  beard.position.set(0, -0.3, 0.14); head.add(beard);
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.16, 0.47), hairMat);
+  hair.position.set(0, 0.28, -0.01); head.add(hair);
+  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.12), hairMat);
+  hairBack.position.set(0, 0.12, -0.24); head.add(hairBack);
+  const beard = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.16, 0.3), hairMat);
+  beard.position.set(0, -0.32, 0.05); head.add(beard);
+  const chinBeard = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.16), hairMat);
+  chinBeard.position.set(0, -0.41, 0.1); head.add(chinBeard);
+  const jawL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.28), hairMat);
+  jawL.position.set(-0.19, -0.2, 0.04); head.add(jawL);
+  const jawR = jawL.clone(); jawR.position.x = 0.2; head.add(jawR);
+  const circlet = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.06, 0.48), MAT.gold);
+  circlet.position.set(0, 0.2, 0); head.add(circlet);
+  const ureaus = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 4), MAT.gold);
+  ureaus.position.set(0, 0.28, 0.24); head.add(ureaus);
+  const lapL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.44, 0.26), MAT.lapis);
+  lapL.position.set(-0.24, -0.16, -0.06); head.add(lapL);
+  const lapR = lapL.clone(); lapR.position.x = 0.24; head.add(lapR);
 
   const cape = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.5, 1, 3), new THREE.MeshStandardMaterial({ color: 0x8d2b22, roughness: 0.9, side: THREE.DoubleSide, flatShading: true }));
   cape.position.set(0, 1.35, -0.32);
@@ -934,6 +1136,12 @@ function angDiff(a, b) { return ((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.P
 const camState = { yaw: Math.PI, pos: new THREE.Vector3(0, 4, 12) };
 function cameraUpdate(dt) {
   const p = P;
+  if (window.__camLock) {
+    const L = window.__camLock;
+    camera.position.set(L.x, L.y, L.z);
+    camera.lookAt(L.lx, L.ly, L.lz);
+    return;
+  }
   camState.yaw = lerpAngle(camState.yaw, p.yaw, 1 - Math.pow(0.02, dt));
   const dist = 7.6, height = 4.3;
   const tx = p.x - Math.sin(camState.yaw) * dist;
