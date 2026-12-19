@@ -5918,7 +5918,7 @@ function buildEgyptHall() {
   window.FLAME_SPOTS = [];
   const brazierZ = [10, 2, -6, -14];
   brazierZ.forEach((z) => {
-    [-3.4, 3.4].forEach((x) => {
+    [-2.2, 2.2].forEach((x) => {
       egyptPiece('brazier', x, 0, z, 0);
       const fl = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.55, 7), new THREE.MeshBasicMaterial({ color: 0xffcf82, transparent: true, opacity: 0.85 }));
       fl.position.set(x, 1.35, z);
@@ -5956,7 +5956,17 @@ function buildEgyptHall() {
     if (m.geometry && m.geometry.boundingBox === null) m.geometry.computeBoundingBox();
     const bb = new THREE.Box3().setFromObject(m);
     const h = bb.max.y - bb.min.y;
-    if (h > 0.9) window.__BLOCKERS.push({ m, bb, r: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.5 });
+    if (h > 0.9) {
+      const w = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z);
+      /* small props (braziers, urns) get a tighter box so they do not act like invisible walls */
+      if (w < 1.5 && h < 1.9) {
+        const c = bb.getCenter(new THREE.Vector3());
+        const s = 0.62;
+        bb.min.x = c.x + (bb.min.x - c.x) * s; bb.max.x = c.x + (bb.max.x - c.x) * s;
+        bb.min.z = c.z + (bb.min.z - c.z) * s; bb.max.z = c.z + (bb.max.z - c.z) * s;
+      }
+      window.__BLOCKERS.push({ m, bb, r: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.5 });
+    }
   });
 
   EGYPT.ready = true;
@@ -6013,8 +6023,8 @@ function loadStatues() {
     const names = []; gltf.scene.traverse((o) => { if (o.isMesh) names.push(o.name); });
     console.log('STATUES loaded: ' + names.join(','));
     const spots = [
-      ['sekhmet', 2.5, 0.6, -Math.PI / 2],
-      ['ramesses', -2.5, -12.6, Math.PI / 2]
+      ['sekhmet', 4.45, 0.6, -Math.PI / 2],
+      ['ramesses', -4.45, -12.6, Math.PI / 2]
     ];
     gltf.scene.traverse((o) => {
       if (!o.isMesh) return;
@@ -6833,6 +6843,21 @@ function clampPlayer() {
     }
   }
 }
+/* segment vs axis-aligned box; returns the entry distance (0 if the start is inside) */
+function segAABB(o, d, len, bb) {
+  let tmin = 0, tmax = len;
+  const ax = ['x', 'y', 'z'];
+  for (let i = 0; i < 3; i++) {
+    const k = ax[i];
+    if (Math.abs(d[k]) < 1e-6) { if (o[k] < bb.min[k] || o[k] > bb.max[k]) return null; continue; }
+    let t1 = (bb.min[k] - o[k]) / d[k], t2 = (bb.max[k] - o[k]) / d[k];
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+  return tmin;
+}
+
 function lerpAngle(a, b, t) {
   let d = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
   return a + d * t;
@@ -6858,11 +6883,34 @@ function cameraUpdate(dt) {
   }
   camState.yaw = lerpAngle(camState.yaw, p.yaw, 1 - Math.pow(0.02, dt));
   const dist = 6.4, height = 3.3;
-  const fx = Math.sin(camState.yaw), fz = Math.cos(camState.yaw);
-  const rx = fz, rz = -fx;
-  const tx = p.x - fx * dist + rx * 1.05;
-  const tz = p.z - fz * dist + rz * 1.05;
-  const ty = height + p.obj.position.y * 0.4;
+  const boxes = (window.__BLOCKERS || []).map((b) => b.bb).filter((bb) => bb && !bb.isEmpty());
+  const head = new THREE.Vector3(p.x, 1.85, p.z);
+  const blockedAt = (yaw) => {
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = fz, rz = -fx;
+    const wx = p.x - fx * dist + rx * 1.05;
+    const wz = p.z - fz * dist + rz * 1.05;
+    const wy = height + p.obj.position.y * 0.4;
+    const dv = new THREE.Vector3(wx - head.x, wy - head.y, wz - head.z);
+    const dl = dv.length();
+    dv.multiplyScalar(1 / dl);
+    let best = dl;
+    for (let i = 0; i < boxes.length; i++) {
+      const t = segAABB(head, dv, dl, boxes[i]);
+      if (t !== null && t < best) best = t;
+    }
+    return { wx, wy, wz, clear: best >= dl - 0.05, best, dl };
+  };
+  /* try the natural angle first, then swing round the obstruction instead of jamming into it */
+  let pick = blockedAt(camState.yaw);
+  if (!pick.clear) {
+    const offsets = [0.35, -0.35, 0.7, -0.7, 1.0, -1.0];
+    for (let i = 0; i < offsets.length; i++) {
+      const c = blockedAt(camState.yaw + offsets[i]);
+      if (c.clear) { pick = c; camState.yaw += offsets[i] * 0.5; break; }
+    }
+  }
+  const tx = pick.wx, tz = pick.wz, ty = pick.wy;
   const k = 1 - Math.pow(0.0005, dt);
   camState.pos.x += (tx - camState.pos.x) * k;
   camState.pos.y += (ty - camState.pos.y) * k;
@@ -6873,55 +6921,39 @@ function cameraUpdate(dt) {
   const oy = sh > 0 ? (Math.random() - 0.5) * sh : 0;
   P.shake = Math.max(0, sh - dt * 4);
 
-  /* never let the camera sit inside a wall/column: pull it in if blocked */
   const want = new THREE.Vector3(camState.pos.x + ox, camState.pos.y + oy, camState.pos.z);
-  const target = new THREE.Vector3(p.x + rx * 0.45, 1.85 + p.obj.position.y, p.z + rz * 0.45);
-  const dir = new THREE.Vector3().subVectors(want, target);
-  const len = dir.length();
-  dir.normalize();
-  /* keep the camera inside the hall so it never ends up behind a wall */
+  const target = new THREE.Vector3(p.x + Math.cos(camState.yaw) * 0.45, 1.85 + p.obj.position.y, p.z - Math.sin(camState.yaw) * 0.45);
   want.x = Math.max(-11.2, Math.min(11.2, want.x));
   want.z = Math.max(-20.2, Math.min(18.6, want.z));
-  if (window.__collide) {
-    const hit = window.__collide(target, dir, len);
-    if (hit && hit < len) {
-      /* pull the camera in front of the obstruction instead of sitting inside it,
-         and lift it when it would end up too close to the player */
-      const d = Math.max(0.55, hit - 0.30);
-      want.copy(target).addScaledVector(dir, d);
-      if (d < 4.0) want.y += (4.0 - d) * 0.55;
-    }
-  }
-  /* second safety pass on the final spot: nothing may sit between it and the player */
-  if (window.__collide) {
-    const d2 = want.distanceTo(target);
-    if (d2 > 0.01) {
-      const dir2 = new THREE.Vector3().subVectors(want, target).normalize();
-      const hit2 = window.__collide(target, dir2, d2);
-      if (hit2 !== null && hit2 < d2 - 0.02) {
-        const d = Math.max(0.55, hit2 - 0.30);
-        want.copy(target).addScaledVector(dir2, d);
-        if (d < 4.0) want.y += (4.0 - d) * 0.55;
-      }
-    }
-  }
-  /* third pass, cast backwards from the camera: catches the case where the ray
-     started inside a prop and the forward cast found nothing */
-  if (window.__collide) {
-    const back = new THREE.Vector3().subVectors(target, want);
-    const bd = back.length();
-    if (bd > 0.01) {
-      back.normalize();
-      const hb = window.__collide(want, back, bd);
-      if (hb !== null && hb < bd - 0.02) {
-        const d = Math.max(0.55, bd - hb - 0.30);
-        want.copy(target).addScaledVector(back, -d);
-        if (d < 4.0) want.y += (4.0 - d) * 0.55;
-      }
-    }
+  if (!pick.clear) {
+    const d = Math.max(0.55, pick.best - 0.30);
+    const dv = new THREE.Vector3().subVectors(want, target).normalize();
+    want.copy(target).addScaledVector(dv, d);
+    if (d < 4.0) want.y += (4.0 - d) * 0.35;
   }
   camera.position.copy(want);
   camera.lookAt(target);
+  camera.updateMatrixWorld();
+  const hp = new THREE.Vector3(p.x, 1.45, p.z);
+  const ndc = hp.project(camera);
+  if (Math.abs(ndc.x) > 0.9 || Math.abs(ndc.y) > 0.9) {
+    const fix = new THREE.Vector3().subVectors(hp, camera.position);
+    const fl = fix.length() || 1;
+    fix.multiplyScalar(1 / fl);
+    camera.position.copy(hp).addScaledVector(fix, -Math.max(1.1, fl * 0.6));
+    camera.position.y += 0.9;
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    const ndc2 = hp.clone().project(camera);
+    if (Math.abs(ndc2.x) > 0.9 || Math.abs(ndc2.y) > 0.9) {
+      /* hard fallback: the default behind-the-shoulder view always frames the player */
+      const bx = Math.sin(p.yaw), bz = Math.cos(p.yaw);
+      camera.position.set(p.x + bx * 4.6, 3.1 + p.obj.position.y, p.z + bz * 4.6);
+      camera.lookAt(p.x, 1.6 + p.obj.position.y, p.z);
+      camState.pos.copy(camera.position);
+      camState.yaw = p.yaw;
+    }
+  }
 
   /* widen the lens when a fight is close */
   let near = 99;
