@@ -5894,16 +5894,26 @@ const ARCH = {};
 let wallIdx = 0;
 
 /* triplanar albedo + triplanar normal + floor dirt gradient + optional painted pigment */
+const _archTexCache = {};
+function _archTex(url, srgb) {
+  if (!url) return null;
+  const key = url.slice(0, 64) + url.length + (srgb ? 's' : 'n');
+  if (_archTexCache[key]) return _archTexCache[key];
+  const t = new THREE.TextureLoader().load(url);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  if (srgb) t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = 4;
+  _archTexCache[key] = t;
+  return t;
+}
+
 function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
   opts = opts || {};
   const m = new THREE.MeshStandardMaterial({ color: tint, roughness: rough, metalness: 0.0, envMapIntensity: opts.env || 1.0, vertexColors: true });
   const mapUrl = (window.__TEXF || {})[texKey];
   const norUrl = norKey ? (window.__TEXF || {})[norKey] : null;
-  const loader = new THREE.TextureLoader();
-  const alb = mapUrl ? loader.load(mapUrl) : null;
-  const nor = norUrl ? loader.load(norUrl) : null;
-  if (alb) { alb.wrapS = alb.wrapT = THREE.RepeatWrapping; alb.encoding = THREE.sRGBEncoding; alb.anisotropy = 4; }
-  if (nor) { nor.wrapS = nor.wrapT = THREE.RepeatWrapping; nor.anisotropy = 4; }
+  const alb = _archTex(mapUrl, true);
+  const nor = _archTex(norUrl, false);
   if (!alb) return m;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTriMap = { value: alb };
@@ -5912,14 +5922,10 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
     shader.uniforms.uNorStr = { value: opts.norStrength === undefined ? 1.0 : opts.norStrength };
     shader.uniforms.uDirt = { value: opts.dirt ? 1.0 : 0.0 };
     shader.uniforms.uPaint = { value: opts.paint ? 1.0 : 0.0 };
-    /* per-instance variation: shared program, different values per mesh (no extra shader compile) */
-    m.userData.u = m.userData.u || {};
-    m.userData.u.uColOff = m.userData.u.uColOff || { value: new THREE.Vector3(0, 0, 0) };
-    m.userData.u.uColTint = m.userData.u.uColTint || { value: new THREE.Vector3(1, 1, 1) };
-    m.userData.u.uDirtAmt = m.userData.u.uDirtAmt || { value: 1.0 };
-    shader.uniforms.uColOff = m.userData.u.uColOff;
-    shader.uniforms.uColTint = m.userData.u.uColTint;
-    shader.uniforms.uDirtAmt = m.userData.u.uDirtAmt;
+    /* per-instance variation: same shader source, different uniform values (one shared program) */
+    shader.uniforms.uColOff = { value: opts.colOff || new THREE.Vector3(0, 0, 0) };
+    shader.uniforms.uColTint = { value: opts.colTint || new THREE.Vector3(1, 1, 1) };
+    shader.uniforms.uDirtAmt = { value: opts.dirtAmt === undefined ? 1.0 : opts.dirtAmt };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);');
@@ -6016,17 +6022,16 @@ function buildEgyptHall() {
   const hash2 = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
   const columnPiece = (x, z) => {
     const m = egyptPiece('column_run', x, 0, z, 0);
-    if (!m || !ARCH.col || !ARCH.col.userData) return m;
+    if (!m || !ARCH.col) return m;
     const h1 = hash2(x, z), h2 = hash2(x + 17.3, z - 9.1), h3 = hash2(x - 5.7, z + 23.9);
-    const mat = ARCH.col.clone();
-    mat.userData = { u: { uColOff: { value: new THREE.Vector3(h1 * 7.3, h2 * 3.1, h1 * 5.9) },
-                          uColTint: { value: new THREE.Vector3(1, 1, 1) },
-                          uDirtAmt: { value: 0.45 + h3 * 1.25 } } };
     const b = 0.92 + h2 * 0.16;          /* brightness +/- 8% */
     const warm = (h1 - 0.5) * 0.10;      /* colour temperature +/- 5% */
-    mat.userData.u.uColTint.value.set(b * (1 + warm), b, b * (1 - warm));
-    mat.customProgramCacheKey = ARCH.col.customProgramCacheKey;
-    m.material = mat;
+    m.material = archMat('tex_arch_col.jpg', 'tex_nor_col.jpg', 1.2, 0xc9a189, 0.80, {
+      dirt: true, norStrength: 1.0,
+      colOff: new THREE.Vector3(h1 * 7.3, h2 * 3.1, h1 * 5.9),
+      colTint: new THREE.Vector3(b * (1 + warm), b, b * (1 - warm)),
+      dirtAmt: 0.45 + h3 * 1.25
+    });
     return m;
   };
   const colZ = [12, 5, -2, -9, -16];
