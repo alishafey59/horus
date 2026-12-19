@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<link rel="icon" href="data:,">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0d0906">
@@ -5865,7 +5866,7 @@ function applyTriplanar(mat, tex, scale) {
       .replace('#include <map_fragment>', [
         'vec3 tw = pow(abs(normalize(vWNrm)), vec3(4.0));',
         'tw /= (tw.x + tw.y + tw.z);',
-        'vec3 tp = (vWPos + uColOff) * uTriScale;',
+        'vec3 tp = vWPos * uTriScale;',
         'vec4 tx = texture2D(uTriMap, tp.zy);',
         'vec4 ty = texture2D(uTriMap, tp.xz);',
         'vec4 tz = texture2D(uTriMap, tp.xy);',
