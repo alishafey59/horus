@@ -82,7 +82,7 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 #death.show, #win.show { display: flex; }
 #waveinfo { position: absolute; top: 58px; right: 18px; color: #f2d9a0; font-size: 13px; opacity: 0.8; letter-spacing: 1px; }
 
-#bossbar { position: absolute; left: 50%; transform: translateX(-50%); top: 8px; width: 46%; display: none; }
+#bossbar { position: absolute; left: 50%; transform: translateX(-50%); top: auto; bottom: calc(112px + env(safe-area-inset-bottom, 0px)); width: 58%; display: none; }
 #bossbar.show { display: block; }
 #bossbar span { display: block; text-align: center; color: #f0d6a8; font-size: 12px; margin-bottom: 3px; }
 #bossbar .track { height: 9px; border-radius: 5px; background: rgba(0,0,0,0.55); border: 1px solid rgba(226,178,90,0.55); overflow: hidden; }
@@ -139,7 +139,7 @@ body.raging #grade { box-shadow: inset 0 0 160px rgba(190,40,20,0.55); }
 <div id="hud" class="hidden">
   <div id="hpwrap"><div id="hpbar"></div><span id="hplabel">خونسو</span></div>
   <div id="objective">الموجة ١ — اقتل خدام أنوبيس</div>
-  <div id="waveinfo">١ / ٣</div>
+  <div id="waveinfo">الموجة ١ من ٣</div>
   <div id="bossbar"><span>ظل أنوبيس</span><div class="track"><div class="fill"></div></div></div>
 </div>
 
@@ -5938,6 +5938,7 @@ function buildEgyptHall() {
   });
 
   EGYPT.ready = true;
+  loadStatues();
   if (window.__onHallReady) window.__onHallReady();
 }
 
@@ -5972,6 +5973,44 @@ function loadEgypt() {
     return;
   }
   fetch('egypt.glb').then((r) => r.arrayBuffer()).then(finish).catch((e) => console.error('egypt fetch', e));
+}
+
+
+/* ---- real museum scans: 65k-tri photogrammetry, stone material ---- */
+const STATUE_MAT = new THREE.MeshStandardMaterial({ color: 0x6e6a63, roughness: 0.38, metalness: 0.06, envMapIntensity: 1.9 });
+
+function loadStatues() {
+  if (window.__TEX && window.__TEX.stone_diff) {
+    const t = new THREE.TextureLoader().load((window.__TEXF && window.__TEXF['tex_wall_diff.jpg']) || window.__TEX.stone_diff);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.encoding = THREE.sRGBEncoding;
+    applyTriplanar(STATUE_MAT, t, 2.0);
+  }
+  const loader = new THREE.GLTFLoader();
+  loader.load('statues.glb', (gltf) => {
+    const names = []; gltf.scene.traverse((o) => { if (o.isMesh) names.push(o.name); });
+    console.log('STATUES loaded: ' + names.join(','));
+    const spots = [
+      ['khonsu', -3.9, 13.5, 0.45],
+      ['sekhmet', 3.9, 13.5, -0.45],
+      ['ramesses', -3.9, -9.0, 0.35],
+      ['hapi', 3.9, -9.0, -0.35],
+      ['ra_horakhty', 0, -17.2, Math.PI]
+    ];
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const found = spots.find((s) => s[0] === o.name);
+      if (!found) { o.visible = false; return; }
+      const m = new THREE.Mesh(o.geometry, STATUE_MAT);
+      m.position.set(found[1], 0, found[2]);
+      m.rotation.y = found[3];
+      m.castShadow = true; m.receiveShadow = true;
+      scene.add(m);
+      window.__BLOCKERS = window.__BLOCKERS || [];
+      window.__BLOCKERS.push({ m, bb: new THREE.Box3().setFromObject(m) });
+    });
+    if (window.__onStatuesReady) window.__onStatuesReady();
+  }, undefined, (err) => console.warn('statues failed', err));
 }
 
 </script>
@@ -7134,10 +7173,6 @@ function damageEnemy(e, dmg, dx, dz, kb) {
       if (hud) hud.classList.remove('show');
     }
     spawnSpark(e.x, 1.2, e.z, 30);
-    setTimeout(() => {
-      const hud = document.getElementById('hud');
-      if (hud && !hud.classList.contains('hidden')) spawnJackal(0, -12);
-    }, 2200);
   }
 }
 
@@ -7161,6 +7196,7 @@ function damagePlayer(dmg, src) {
   P.iframe = 0.8;
   P.shake = 0.45;
   SFX3.hurt();
+  if (typeof playerHurt === 'function') playerHurt();
   spawnSpark(P.x, 1.4, P.z, 14);
   if (navigator.vibrate) navigator.vibrate(30);
   if (P.hp <= 0) { playerDie(); }
@@ -7341,15 +7377,19 @@ function updateWeighing(dt) {
     WEIGH.nameMesh.material.opacity = Math.min(1, WEIGH.nameMesh.material.opacity + dt * 0.6);
     WEIGH.nameMesh.lookAt(camera.position.x, WEIGH.nameMesh.position.y, camera.position.z);
   }
-  /* the camera drifts round behind the heart, the player keeps control */
-  if (!window.__camLock) {
-    const cx = 0, cz = -6.5, r = 5.4;
-    const a = Math.PI + Math.sin(WEIGH.orbit) * 1.15;
+  /* tame the bloom in this hall: it was blowing out half the screen */
+  if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.30;
+  /* over-the-shoulder 45 deg: the player AND the scales stay in frame */
+  if (!window.__camLock && typeof P !== 'undefined') {
+    const hx = 0, hz = -6.5;
+    const mx = P.x * 0.45 + hx * 0.55;
+    const mz = P.z * 0.45 + hz * 0.55;
+    const sway = Math.sin(WEIGH.orbit) * 0.55;
     window.__camOverride = {
-      x: cx + Math.sin(a) * r,
-      y: 2.9,
-      z: cz + Math.cos(a) * r,
-      lx: cx, ly: 2.2, lz: cz
+      x: P.x + 1.9 + sway,
+      y: 3.2,
+      z: P.z + 3.8,
+      lx: mx, ly: 1.9, lz: mz
     };
   }
 }
@@ -7626,7 +7666,8 @@ function updateTorch(dt) {
   if (TORCH.lit) {
     TORCH.fuel -= dt;
     const k = Math.max(0, TORCH.fuel / TORCH.max);
-    if (TORCH.light) TORCH.light.intensity = 3.5 + k * 5 + Math.sin(performance.now() * 0.012) * 0.6;
+    const weighDim = (typeof WEIGH !== 'undefined' && WEIGH.on) ? 0.45 : 1.0;
+    if (TORCH.light) TORCH.light.intensity = (3.5 + k * 5 + Math.sin(performance.now() * 0.012) * 0.6) * weighDim;
     if (TORCH.flame) {
       TORCH.flame.scale.setScalar(0.85 + Math.sin(performance.now() * 0.02) * 0.12);
       TORCH.core.scale.setScalar(0.9 + Math.sin(performance.now() * 0.03) * 0.1);
@@ -7764,7 +7805,7 @@ function startWave(i) {
   GAME.wave = i;
   const w = WAVES[i];
   if (!w) return;
-  setObjective(w.label, (i + 1) + ' / ' + WAVES.length);
+  setObjective(w.label, 'الموجة ' + (i + 1) + ' من ' + WAVES.length);
   if (w.boss) {
     spawnBoss(0, -12);
     quickSub('ظل أنوبيس واقف قصادك… الرمح بتاعه أطول منك.', 4);
@@ -7815,8 +7856,9 @@ window.__onWeighDone = function () {
 };
 
 window.__onPlayerDead = function () {
-  if (GAME.state !== 'play') return;
+  if (GAME.state === 'dead' || GAME.state === 'win') return;
   GAME.state = 'dead';
+  if (typeof WEIGH !== 'undefined' && WEIGH.on) { WEIGH.on = false; WEIGH.done = false; }
   GAME.deaths++;
   const el = document.getElementById('deathCount');
   if (el) el.textContent = GAME.deaths === 1 ? 'مرة أولى' : ('مات ' + GAME.deaths + ' مرة');
@@ -7835,6 +7877,8 @@ function resetFight() {
   document.getElementById('win').classList.remove('show');
   GAME.state = 'play';
   GAME.waveT = 0;
+  if (typeof WEIGH !== 'undefined') { WEIGH.on = false; }
+  if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.78;
   startWave(Math.min(GAME.wave, WAVES.length - 1));
 }
 
