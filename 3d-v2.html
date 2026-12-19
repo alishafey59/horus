@@ -66,6 +66,8 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 .btn.heavy{width:68px;height:68px;right:92px;bottom:0}
 .btn.dodge{width:60px;height:60px;right:2px;bottom:94px}
 .btn.rage{width:58px;height:58px;right:70px;bottom:92px}
+.btn.shock{width:56px;height:56px;right:134px;bottom:96px;background:linear-gradient(180deg,#b9d8e8,#5d8fa8)}
+.btn.shock.ready{box-shadow:0 0 18px rgba(120,200,255,.6)}
 @media (max-width:340px){
   #buttons{transform:scale(.78);transform-origin:bottom right;right:6px;bottom:6px}
   #subs{bottom:calc(160px + env(safe-area-inset-bottom,0px));font-size:12px;max-width:90vw;padding:7px 10px}
@@ -214,6 +216,7 @@ body.raging #grade { box-shadow: inset 0 0 160px rgba(190,40,20,0.55); }
 <div id="ragewrap"><div id="ragefill"></div></div>
 <div id="buttons">
   <button class="btn rage" id="btnRage"><span>غضب</span><i>☥</i></button>
+  <button class="btn shock" id="btnShock"><span>صدمة</span><i>◉</i></button>
   <button class="btn dodge" id="btnDodge"><span>تفادي</span><i>⟳</i></button>
   <button class="btn heavy" id="btnHeavy"><span>قوية</span><i>⚔</i></button>
   <button class="btn atk" id="btnAtk"><span>ضربة</span><i>🗡</i></button>
@@ -5539,7 +5542,7 @@ function addGroundFog(x, z, size, y, op) {
   return m;
 }
 
-const BOUNDS = { minX: -10.2, maxX: 10.2, minZ: -18.5, maxZ: 17.5 };
+const BOUNDS = { minX: -10.2, maxX: 10.2, minZ: -18.5, maxZ: 17.5, gateZ: -22.5 };
 
 
 /* =========================================================
@@ -6894,7 +6897,7 @@ const P = {
   obj: null, x: 0, z: 6, y: 0, yaw: Math.PI, speed: 5.2,
   hp: 120, maxhp: 120, state: 'idle', t: 0, anim: 0,
   atk: null, atkPhase: '', atkT: 0, hitSet: null, vx: 0, vz: 0, warp: null, buf: null, dodgeT: 0, dmgBuff: 0, rage: 0, rageT: 0, chargeT: 0, chargeCd: 0, heavyWas: false,
-  dodgeCd: 0, iframe: 0, combo: 0, comboT: 0, shake: 0
+  dodgeCd: 0, iframe: 0, combo: 0, comboT: 0, shake: 0, shockCd: 0
 };
 
 const ATK3 = {
@@ -6907,6 +6910,40 @@ const ATK3 = {
   heavy: { wind: 0.30, active: 0.17, rec: 0.38, dmg: 40, range: 3.2, arc: 2.6, kb: 7, clipRate: 1.25, stop: 0.11, shake: 0.13 },
   charged: { wind: 0.28, active: 0.20, rec: 0.42, dmg: 40, range: 3.4, arc: 3.2, kb: 8, clipRate: 1.05, stop: 0.14, shake: 0.20, shock: 3.0 }
 };
+
+/* ---- the power move: a shockwave out of the sand, everything close gets thrown ---- */
+function shockwave() {
+  const p = P;
+  if ((p.shockCd || 0) > 0 || p.state === 'dead') return;
+  p.shockCd = 8;
+  const R = 4.2;
+  for (let i = 0; i < ENEMIES.length; i++) {
+    const e = ENEMIES[i];
+    if (!e.alive) continue;
+    const d = Math.hypot(e.x - p.x, e.z - p.z);
+    if (d > R) continue;
+    const nx = (e.x - p.x) / (d || 1), nz = (e.z - p.z) / (d || 1);
+    if (typeof damageEnemy === 'function') damageEnemy(e, 34, nx, nz, 9);
+  }
+  /* the ring you can see: it expands and fades */
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.62, 40),
+    new THREE.MeshBasicMaterial({ color: 0xffd08a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(p.x, 0.12, p.z);
+  scene.add(ring);
+  const t0 = performance.now();
+  const grow = () => {
+    const k = (performance.now() - t0) / 520;
+    if (k >= 1) { scene.remove(ring); return; }
+    ring.scale.setScalar(0.5 + k * R * 1.9);
+    ring.material.opacity = 0.85 * (1 - k);
+    requestAnimationFrame(grow);
+  };
+  grow();
+  P.shake = Math.min(0.6, P.shake + 0.32);
+  if (typeof SFX3 !== 'undefined' && SFX3.hit) SFX3.hit(true);
+  if (typeof spawnSpark === 'function') spawnSpark(p.x, 0.4, p.z, 26);
+}
 
 function startRage() {
   const p = P;
@@ -6941,6 +6978,9 @@ function playerUpdate(dt) {
   p.iframe = Math.max(0, p.iframe - dt);
   p.dmgBuff = Math.max(0, (p.dmgBuff || 0) - dt);
   p.dodgeCd = Math.max(0, p.dodgeCd - dt);
+  p.shockCd = Math.max(0, (p.shockCd || 0) - dt);
+  const sb = document.getElementById('btnShock');
+  if (sb) sb.classList.toggle('ready', (p.shockCd || 0) <= 0);
   p.comboT = Math.max(0, p.comboT - dt);
   if (p.comboT === 0) p.combo = 0;
 
@@ -7001,6 +7041,7 @@ function playerUpdate(dt) {
   }
 
   if (EDGE.rage) { EDGE.rage = false; startRage(); }
+  if (EDGE.shock) { EDGE.shock = false; shockwave(); }
   if (EDGE.dodge && p.dodgeCd <= 0) {
     EDGE.dodge = false;
     if (move.lengthSq() > 0.01) p.yaw = Math.atan2(move.x, move.z);
@@ -7138,7 +7179,8 @@ function playerDie() {
 
 function clampPlayer() {
   P.x = Math.max(BOUNDS.minX, Math.min(BOUNDS.maxX, P.x));
-  P.z = Math.max(BOUNDS.minZ, Math.min(BOUNDS.maxZ, P.z));
+  const backZ = (typeof GAME !== 'undefined' && GAME.gateOpen && BOUNDS.gateZ) ? BOUNDS.gateZ : BOUNDS.minZ;
+  P.z = Math.max(backZ, Math.min(BOUNDS.maxZ, P.z));
   /* push the body out of columns, walls and statues (circle vs box, XZ only) */
   const blocks = window.__BLOCKERS;
   if (!blocks || !blocks.length) return;
@@ -7657,6 +7699,9 @@ function damageEnemy(e, dmg, dx, dz, kb) {
       if (hud) hud.classList.remove('show');
     }
     spawnSpark(e.x, 1.2, e.z, 30);
+    /* killing something has to pay: rage and a little health back */
+    P.rage = Math.min(100, (P.rage || 0) + (e.boss ? 50 : 15));
+    P.hp = Math.min(P.maxhp, P.hp + (e.boss ? 40 : 10));
   }
 }
 
@@ -7724,163 +7769,143 @@ function hitStop(s) { stopT = Math.max(stopT, s); }
 
 </script>
 <script>
-/* ظل حورس 3D — قاعة الماعتين: نقطة التحول (بدون cutscene، اللاعب متحكم) */
+/* ظل حورس 3D — قاعة الماعتين: لغز بفعل اللاعب.
+   البوابة مقفولة، وتلات مجامر مطفية. اللاعب لازم يولّعهم بالمشعل (اللي بيطفي بعد ٧٥ ثانية)،
+   وكل مجمرة بتنوّر شمس على حيطة البوابة. لما التلاتة ينوّروا، البوابة بتفتح. */
 'use strict';
 
-const WEIGH = { on: false, t: 0, beats: [], done: false, scale: null, pebbles: [], nameMesh: null, orbit: 0, glows: [] };
+const WEIGH = { on: false, done: false, lit: 0, braziers: [], suns: [], t: 0, hintT: 0 };
 
-function nameTexture() {
+/* ---- a sun disc texture for the wall counter ---- */
+function sunTexture() {
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 128;
+  c.width = c.height = 128;
   const g = c.getContext('2d');
-  g.fillStyle = 'rgba(10,26,30,0.0)';
-  g.fillRect(0, 0, 256, 128);
-  g.font = 'bold 74px "Segoe UI", system-ui, sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillStyle = '#5fe6d2';
-  g.shadowColor = '#2ec4b6';
-  g.shadowBlur = 22;
-  g.fillText('مريت', 128, 64);
+  g.clearRect(0, 0, 128, 128);
+  g.translate(64, 64);
+  g.fillStyle = '#ffcf72';
+  g.beginPath(); g.arc(0, 0, 20, 0, 6.2832); g.fill();
+  g.strokeStyle = '#ffcf72'; g.lineWidth = 5;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * 6.2832;
+    g.beginPath(); g.moveTo(Math.cos(a) * 28, Math.sin(a) * 28); g.lineTo(Math.cos(a) * 44, Math.sin(a) * 44); g.stroke();
+  }
   const t = new THREE.CanvasTexture(c);
   t.encoding = THREE.sRGBEncoding;
   return t;
 }
 
-function buildScale() {
+/* ---- an unlit brazier: same kit piece the hall uses, no flame, no light ---- */
+function buildColdBrazier(x, z, ry) {
   const g = new THREE.Group();
-  const stone = new THREE.MeshStandardMaterial({ color: 0x9a8a6e, roughness: 0.9, metalness: 0.04 });
-  const gold = new THREE.MeshStandardMaterial({ color: 0xd8a83c, roughness: 0.3, metalness: 0.95, envMapIntensity: 1.4 });
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 2.6, 12), stone);
-  post.position.y = 1.3; g.add(post);
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.24, 14), stone);
-  base.position.y = 0.12; g.add(base);
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.09, 0.14), gold);
-  beam.position.y = 2.55; g.add(beam);
-  const panL = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.42, 0.09, 16), gold);
-  panL.position.set(-1.45, 1.55, 0); g.add(panL);
-  const panR = panL.clone(); panR.position.x = 1.45; g.add(panR);
-  [-1.45, 1.45].forEach((x) => {
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.98, 4), gold);
-    cord.position.set(x, 2.05, 0); g.add(cord);
-  });
-  /* the feather on the right pan */
-  const feather = new THREE.Mesh(new THREE.ConeGeometry(0.10, 0.62, 5), new THREE.MeshStandardMaterial({ color: 0xf1e6c8, roughness: 0.6 }));
-  feather.position.set(1.45, 1.95, 0); feather.rotation.z = 0.12; g.add(feather);
-  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  g.position.set(0, 0, -6.5);
+  const src = (typeof EGYPT !== 'undefined' && EGYPT.geo && EGYPT.geo['brazier']) ? EGYPT.geo['brazier'] : null;
+  let body;
+  if (src) {
+    body = new THREE.Mesh(src, (typeof ARCH !== 'undefined' && ARCH.ext) ? ARCH.ext : EGYPT_MAT);
+  } else {
+    body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.30, 0.85, 12), EGYPT_MAT);
+  }
+  body.castShadow = true; body.receiveShadow = true;
+  g.add(body);
+  g.position.set(x, 0, z);
+  g.rotation.y = ry || 0;
   scene.add(g);
+  const bb = new THREE.Box3().setFromObject(g);
+  window.__BLOCKERS = window.__BLOCKERS || [];
+  window.__BLOCKERS.push({ m: g, bb, camBox: true });
   return g;
 }
 
-function addPebble(scale, i) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(0.10 + Math.random() * 0.05, 8, 6),
-    new THREE.MeshStandardMaterial({ color: 0x6b6152, roughness: 0.95 }));
-  m.position.set(-1.45 + (Math.random() - 0.5) * 0.55, 1.62 + i * 0.06, (Math.random() - 0.5) * 0.4);
-  m.castShadow = true;
-  scale.add(m);
-  WEIGH.pebbles.push(m);
-  return m;
-}
-
-function weighLine(text, dur) {
-  if (typeof quickSub === 'function') quickSub(text, dur || 3.5);
-}
-
 function startWeighing() {
-  if (WEIGH.on) return;
+  if (WEIGH.on || WEIGH.done) return;
   WEIGH.on = true;
   WEIGH.t = 0;
-  WEIGH.done = false;
-  WEIGH.scale = buildScale();
-  WEIGH.glows = WEIGH.glows || [];
-  WEIGH.glows.push(addGlow(0, 2.6, -6.5, 3.2, 0x8fe6ff, 0.35));
+  WEIGH.lit = 0;
 
-  /* the hall turns cold and blue: torches die down, the moon takes over */
+  /* the hall turns cold: the braziers that were burning die down, the moon takes over */
   if (typeof TORCH_LIGHTS !== 'undefined') {
-    TORCH_LIGHTS.forEach((l) => { l.userData.old = l.intensity; l.intensity = 0.7; });
+    TORCH_LIGHTS.forEach((l) => { l.userData.old = l.intensity; l.intensity = 0.55; });
   }
   if (typeof moon !== 'undefined') {
     WEIGH.moonOld = moon.intensity;
-    moon.intensity = 30;
-    moon.angle = 0.6;
+    moon.intensity = 16;
   }
-  if (scene.fog) scene.fog.color.setHex(0x0a1e30);
-  if (typeof gateLight !== 'undefined') gateLight.intensity = 40;
-  if (typeof moonPoolLight !== 'undefined') moonPoolLight.intensity = 18;
+  if (scene.fog) scene.fog.color.setHex(0x0a1a28);
 
-  /* the attack is locked, the walk slows down, the hall goes quiet */
-  P.locked = true;
-  P.speed = 2.2;
-  if (typeof AU3 !== 'undefined' && AU3.ac) { /* duck the ambience */ }
-
-  /* the name lights up on the column */
-  const nm = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1),
-    new THREE.MeshBasicMaterial({ map: nameTexture(), transparent: true, opacity: 0, depthWrite: false }));
-  nm.position.set(0, 3.1, -13.2);
-  scene.add(nm);
-  WEIGH.nameMesh = nm;
-
-  document.getElementById('btnAtk').classList.add('locked');
-  document.getElementById('btnHeavy').classList.add('locked');
-
-  WEIGH.beats = [
-    { t: 0.3, fn: () => weighLine('قف… السلاح مش هيسمعك هنا.', 3.2) },
-    { t: 2.0, fn: () => weighLine('الميزان ظهر في نص القاعة.', 3.0) },
-    { t: 6.0, fn: () => { addPebble(WEIGH.scale, 0); SFX3.hit(false); } },
-    { t: 7.2, fn: () => { addPebble(WEIGH.scale, 1); SFX3.hit(false); } },
-    { t: 8.4, fn: () => { addPebble(WEIGH.scale, 2); SFX3.hit(false); } },
-    { t: 9.6, fn: () => { addPebble(WEIGH.scale, 3); SFX3.hit(true); } },
-    { t: 11.0, fn: () => { if (WEIGH.nameMesh) WEIGH.nameMesh.material.opacity = 1; } },
-    { t: 12.0, fn: () => weighLine('الاسم على العمود… مريت.', 3.4) },
-    { t: 16.5, fn: () => weighLine('اتوزنت من تلات أيام يا نخت. خفيفة زي الريشة. هي عدّت، اللي بيغرق هو إنت.', 6.0) },
-    { t: 24.0, fn: () => {
-        WEIGH.done = true;
-        P.locked = false;
-        P.speed = 5.2;
-        document.getElementById('btnAtk').classList.remove('locked');
-        document.getElementById('btnHeavy').classList.remove('locked');
-        weighLine('البوابة اتفتحت. امشي ناحية النور.', 4.0);
-        window.__camOverride = null;
-        WEIGH.on = false;
-        if (typeof TORCH_LIGHTS !== 'undefined') TORCH_LIGHTS.forEach((l) => { l.intensity = l.userData.old || 5.2; });
-        if (typeof moon !== 'undefined' && WEIGH.moonOld) { moon.intensity = WEIGH.moonOld; moon.angle = 0.34; }
-        if (scene.fog) scene.fog.color.setHex(0x0a0f14);
-        if (window.__onWeighDone) window.__onWeighDone();
-      } }
+  /* three cold braziers: one in the open, one deep in the right aisle, one hidden behind the coffin */
+  const spots = [
+    [0, -6.5, 0],
+    [8.0, -12.6, -Math.PI / 2],
+    [-6.9, -10.9, Math.PI / 2]
   ];
+  spots.forEach((s, i) => {
+    const g = buildColdBrazier(s[0], s[1], s[2]);
+    WEIGH.braziers.push({ obj: g, x: s[0], z: s[1], lit: false, light: null, flame: null, idx: i });
+  });
+
+  /* three suns above the gate: one lights per brazier */
+  const tex = sunTexture();
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.10, depthWrite: false }));
+    m.position.set(-2.0 + i * 2.0, 5.6, -21.3);
+    scene.add(m);
+    WEIGH.suns.push(m);
+  }
+
+  setObjective('قاعة الماعتين — ولّع التلات مجامر', '٠ / ٣');
+  if (typeof quickSub === 'function') quickSub('البوابة مقفولة. تلات مجامر مطفية في الضلمة… والمشعل بيطفي.', 5.0);
+}
+
+function lightBrazier(b) {
+  if (b.lit) return;
+  b.lit = true;
+  WEIGH.lit++;
+  const l = new THREE.PointLight(0xff9a48, 12, 14, 2);
+  l.position.set(b.x, 1.5, b.z);
+  scene.add(l);
+  b.light = l;
+  const fl = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffcf82, transparent: true, opacity: 0.92 }));
+  fl.position.set(b.x, 1.55, b.z);
+  scene.add(fl);
+  b.flame = fl;
+  if (typeof addGlow === 'function') addGlow(b.x, 1.6, b.z, 1.5, 0xff9a48, 0.55);
+  if (typeof SFX3 !== 'undefined' && SFX3.hit) SFX3.hit(false);
+  const sun = WEIGH.suns[WEIGH.lit - 1];
+  if (sun) { sun.material.opacity = 1.0; sun.scale.setScalar(1.25); }
+  setObjective('قاعة الماعتين — ولّع التلات مجامر', WEIGH.lit + ' / ٣');
+  if (typeof quickSub === 'function') {
+    quickSub(WEIGH.lit === 3 ? 'التلاتة ولعوا. البوابة بتفتح…' : 'مجمرة ولعت. فاضل ' + (3 - WEIGH.lit) + '.', 3.2);
+  }
+  if (WEIGH.lit >= 3) {
+    WEIGH.done = true;
+    WEIGH.on = false;
+    if (typeof TORCH_LIGHTS !== 'undefined') TORCH_LIGHTS.forEach((x) => { x.intensity = x.userData.old || 6.2; });
+    if (typeof moon !== 'undefined' && WEIGH.moonOld) moon.intensity = WEIGH.moonOld;
+    if (typeof window.__onWeighDone === 'function') window.__onWeighDone();
+  }
 }
 
 function updateWeighing(dt) {
   if (!WEIGH.on) return;
   WEIGH.t += dt;
-  WEIGH.orbit += dt * 0.28;
-  WEIGH.beats.forEach((b) => {
-    if (!b.fired && WEIGH.t >= b.t) { b.fired = true; b.fn(); }
+  /* the flame on a lit brazier flickers */
+  WEIGH.braziers.forEach((b) => {
+    if (b.flame) { const s = 0.9 + Math.sin(WEIGH.t * 9 + b.idx * 2) * 0.12; b.flame.scale.set(1, s, 1); }
+    if (b.light) b.light.intensity = 11 + Math.sin(WEIGH.t * 7 + b.idx) * 1.8;
+    if (b.lit) return;
+    /* the player lights it by standing next to it with a burning torch */
+    if (typeof TORCH !== 'undefined' && TORCH.held && TORCH.lit && Math.hypot(P.x - b.x, P.z - b.z) < 1.9) lightBrazier(b);
   });
-  if (WEIGH.nameMesh) {
-    WEIGH.nameMesh.material.opacity = Math.min(1, WEIGH.nameMesh.material.opacity + dt * 0.6);
-    WEIGH.nameMesh.lookAt(camera.position.x, WEIGH.nameMesh.position.y, camera.position.z);
+  /* a nudge if the player is lost, once in a while */
+  WEIGH.hintT += dt;
+  if (WEIGH.hintT > 40 && typeof quickSub === 'function') {
+    WEIGH.hintT = 0;
+    quickSub('فاضل ' + (3 - WEIGH.lit) + ' مجمرة. المشعل بيطفي — ولّعه من أي لهب شغال.', 3.0);
   }
-  /* tame the bloom and the exposure in this hall: it was blowing out half the screen */
-  if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.30;
-  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 0.88;
-  /* over-the-shoulder 45 deg: player in the lower third, scales beyond him */
-  if (!window.__camLock && typeof P !== 'undefined') {
-    const dx = 0 - P.x, dz = -6.5 - P.z;
-    const dl = Math.hypot(dx, dz) || 1;
-    const fx = dx / dl, fz = dz / dl;          /* player -> scales */
-    const rx = -fz, rz = fx;                    /* right vector */
-    const sway = Math.sin(WEIGH.orbit) * 0.30;
-    /* narrow screens need a smaller sideways offset or the player leaves the frame */
-    const lat = (camera.aspect < 1 ? 0.55 : 1.55) + sway;
-    window.__camOverride = {
-      x: P.x - fx * 3.7 + rx * lat,
-      y: 3.0,
-      z: P.z - fz * 3.7 + rz * lat,
-      lx: P.x + fx * 5.5, ly: 2.05, lz: P.z + fz * 5.5
-    };
-  }
+  if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.42;
+  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 0.94;
 }
 
 </script>
@@ -8397,6 +8422,7 @@ bindBtn('btnAtk', 'atk');
 bindBtn('btnHeavy', 'heavy');
 bindBtn('btnDodge', 'dodge');
 bindBtn('btnRage', 'rage');
+bindBtn('btnShock', 'shock');
 
 /* ---------------- HUD ---------------- */
 const hpBar = document.getElementById('hpbar');
@@ -8471,7 +8497,7 @@ function checkWave(dt) {
     for (let i = 0; i < ENEMIES.length; i++) { const e = ENEMIES[i]; if (e.alive && Math.hypot(e.x - P.x, e.z - P.z) < 13) { near = true; break; } }
     setMusicMode(near ? 'combat' : 'calm');
   }
-  if (GAME.state === 'free') { if (P.z < -17.5) doWin(); return; }
+  if (GAME.state === 'free') { if (P.z < -21.0) doWin(); return; }
   if (GAME.state !== 'play') return;
   if (aliveEnemies() > 0) { GAME.waveT = 0; return; }
   GAME.waveT += dt;
@@ -8485,7 +8511,7 @@ function checkWave(dt) {
     setObjective('قاعة الماعتين', '—');
     startWeighing();
   }
-  if (GAME.gateOpen && P.z < -17.5) doWin();
+  if (GAME.gateOpen && P.z < -21.0) doWin();
 }
 
 function doWin() {
