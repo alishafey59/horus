@@ -109,6 +109,12 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 #torchfill { height: 100%; width: 0%; background: linear-gradient(90deg, #b4462a, #ffb24d); transition: width 0.2s; }
 #torchhud.out span { color: #8c7a5e; }
 
+.btn.rage { background: linear-gradient(180deg, rgba(140,32,22,0.92), rgba(70,14,10,0.95)); border-color: rgba(255,140,90,0.5); }
+.btn.rage.ready { box-shadow: 0 0 18px rgba(255,90,50,0.65); }
+#ragewrap { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); width: 34%; height: 7px; border-radius: 4px; background: rgba(0,0,0,0.5); border: 1px solid rgba(226,178,90,0.35); overflow: hidden; }
+#ragefill { height: 100%; width: 0%; background: linear-gradient(90deg, #7d1f14, #ff7a3c); }
+body.raging #grade { box-shadow: inset 0 0 160px rgba(190,40,20,0.55); }
+
 </style>
 </head>
 <body>
@@ -158,7 +164,9 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 </div>
 
 <div id="stickzone"><div id="stickbase"><div id="stickknob"></div></div></div>
+<div id="ragewrap"><div id="ragefill"></div></div>
 <div id="buttons">
+  <button class="btn rage" id="btnRage"><span>غضب</span><i>☥</i></button>
   <button class="btn dodge" id="btnDodge"><span>تفادي</span><i>⟳</i></button>
   <button class="btn heavy" id="btnHeavy"><span>قوية</span><i>⚔</i></button>
   <button class="btn atk" id="btnAtk"><span>ضربة</span><i>🗡</i></button>
@@ -6489,7 +6497,7 @@ function initPlayer() {
 const P = {
   obj: null, x: 0, z: 6, y: 0, yaw: Math.PI, speed: 5.2,
   hp: 120, maxhp: 120, state: 'idle', t: 0, anim: 0,
-  atk: null, atkPhase: '', atkT: 0, hitSet: null, vx: 0, vz: 0, warp: null, buf: null, dodgeT: 0, dmgBuff: 0,
+  atk: null, atkPhase: '', atkT: 0, hitSet: null, vx: 0, vz: 0, warp: null, buf: null, dodgeT: 0, dmgBuff: 0, rage: 0, rageT: 0,
   dodgeCd: 0, iframe: 0, combo: 0, comboT: 0, shake: 0
 };
 
@@ -6503,8 +6511,36 @@ const ATK3 = {
   heavy: { wind: 0.30, active: 0.17, rec: 0.38, dmg: 40, range: 3.2, arc: 2.6, kb: 7, clipRate: 1.25, stop: 0.11, shake: 0.13 }
 };
 
+function startRage() {
+  const p = P;
+  if (p.rage < 100 || p.rageT > 0) return;
+  p.rage = 0;
+  p.rageT = 8;
+  p.speed = 6.4;
+  document.body.classList.add('raging');
+  quickSub('غضب سخمت!', 1.6);
+  if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
+}
+
+function updateRage(dt) {
+  const p = P;
+  if (p.rageT > 0) {
+    p.rageT -= dt;
+    if (p.rageT <= 0) {
+      p.rageT = 0;
+      p.speed = 5.2;
+      document.body.classList.remove('raging');
+    }
+  }
+  const f = document.getElementById('ragefill');
+  if (f) f.style.width = Math.min(100, p.rage) + '%';
+  const b = document.getElementById('btnRage');
+  if (b) b.classList.toggle('ready', p.rage >= 100);
+}
+
 function playerUpdate(dt) {
   const p = P;
+  updateRage(dt);
   p.iframe = Math.max(0, p.iframe - dt);
   p.dmgBuff = Math.max(0, (p.dmgBuff || 0) - dt);
   p.dodgeCd = Math.max(0, p.dodgeCd - dt);
@@ -6563,6 +6599,7 @@ function playerUpdate(dt) {
     return;
   }
 
+  if (EDGE.rage) { EDGE.rage = false; startRage(); }
   if (EDGE.dodge && p.dodgeCd <= 0) {
     EDGE.dodge = false;
     if (move.lengthSq() > 0.01) p.yaw = Math.atan2(move.x, move.z);
@@ -6633,7 +6670,8 @@ function hitEnemies(a, p) {
     if (d > a.range + e.r) return;
     if (Math.abs(angDiff(Math.atan2(dx, dz), p.yaw)) > a.arc / 2) return;
     p.hitSet.add(e);
-    damageEnemy(e, a.dmg * (p.dmgBuff > 0 ? 1.5 : 1), dx / d, dz / d, a.kb);
+    const mult = (p.dmgBuff > 0 ? 1.5 : 1) * (p.rageT > 0 ? 2 : 1);
+    damageEnemy(e, a.dmg * mult, dx / d, dz / d, a.kb);
   });
 }
 
@@ -7044,6 +7082,7 @@ function damageEnemy(e, dmg, dx, dz, kb) {
   if (!e.alive) return;
   e.hp -= dmg;
   e.flash = 0.16;
+  P.rage = Math.min(100, (P.rage || 0) + 8);
   e.kbx = dx * kb; e.kbz = dz * kb;
   const heavy = dmg > 30;
   P.shake = Math.min(0.5, P.shake + (heavy ? 0.13 : 0.06));
@@ -7570,7 +7609,7 @@ function updateTorch(dt) {
 'use strict';
 
 const IN = { mx: 0, my: 0, keys: {}, atk: false, heavy: false, dodge: false };
-const EDGE = { atk: false, heavy: false, dodge: false };
+const EDGE = { atk: false, heavy: false, dodge: false, rage: false };
 let RUNNING = false, lastT = 0, clockT = 0, QUAL = 2, fpsAcc = 0, fpsN = 0;
 
 /* ---------------- resize ---------------- */
@@ -7662,6 +7701,7 @@ function bindBtn(id, key) {
 bindBtn('btnAtk', 'atk');
 bindBtn('btnHeavy', 'heavy');
 bindBtn('btnDodge', 'dodge');
+bindBtn('btnRage', 'rage');
 
 /* ---------------- HUD ---------------- */
 const hpBar = document.getElementById('hpbar');
@@ -7828,7 +7868,7 @@ function frame(ts) {
     camera.position.set(Math.sin(clockT * 0.15) * 9, 4.2, 9 + Math.cos(clockT * 0.15) * 2);
     camera.lookAt(0, 1.6, 4);
   }
-  EDGE.atk = EDGE.heavy = EDGE.dodge = false;
+  EDGE.atk = EDGE.heavy = EDGE.dodge = EDGE.rage = false;
   // adaptive quality: drop shadows / resolution if the device struggles
   if (!window.__noAdapt) { fpsAcc += dt; fpsN++; }
   if (!window.__noAdapt && fpsAcc > 1.5) {
