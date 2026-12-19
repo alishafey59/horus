@@ -263,6 +263,12 @@ function cameraUpdate(dt) {
   const p = G.player;
   if (!p) return;
   const c = G.cam;
+  if (window.__camLock) {
+    const L = window.__camLock;
+    c.zoom = L.zoom; c.x = L.x; c.y = L.y;
+    c.vw = W / (SCALE * c.zoom); c.vh = H / (SCALE * c.zoom);
+    return;
+  }
   const cineCam = (typeof CINE !== 'undefined' && CINE.active && CINE.cam) ? CINE.cam : null;
   const fx = cineCam ? cineCam.fx : p.x;
   const fy = cineCam ? cineCam.fy : p.y;
@@ -1343,6 +1349,484 @@ function drawBoss(g, b) {
 </script>
 <script>
 /* ===========================================================
+   ظل حورس — art_char: polished flat-shaded characters
+   (overrides drawPlayer / drawJackal / drawBoss from art.js)
+   =========================================================== */
+'use strict';
+
+const INK = 'rgba(10,6,2,0.88)';
+function ink(g, w) { g.strokeStyle = INK; g.lineWidth = w || 2.2; g.lineJoin = 'round'; g.stroke(); }
+function skinGrad(g, y0, y1) {
+  const gr = g.createLinearGradient(0, y0, 0, y1);
+  gr.addColorStop(0, '#8a5732');
+  gr.addColorStop(1, '#5d3518');
+  return gr;
+}
+
+/* =========================================================
+   KHENSU — the gate guardian
+   ========================================================= */
+function drawPlayer(g, p) {
+  const s = p.r / 19;
+  const t = p.anim;
+  const moving = p.moving && p.state === 'idle';
+  const walk = moving ? Math.sin(t * 12) : 0;
+  const bob = moving ? Math.abs(Math.sin(t * 12)) * 1.8 : Math.sin(G.t * 2.2) * 0.9;
+  const atk = p.state === 'attack';
+  const wind = atk && p.atkPhase === 'wind';
+  const act = atk && p.atkPhase === 'active';
+  const rec = atk && p.atkPhase === 'rec';
+  const hurt = p.hurtT > 0;
+
+  g.save();
+  g.translate(p.x, p.y);
+
+  // contact shadow
+  g.fillStyle = 'rgba(18,9,2,0.42)';
+  ell(g, 0, 3, 26 * s, 8 * s); g.fill();
+  g.fillStyle = 'rgba(18,9,2,0.22)';
+  ell(g, 2, 5, 34 * s, 11 * s); g.fill();
+
+  // hero backlight
+  g.save(); g.globalCompositeOperation = 'lighter';
+  const pg = g.createRadialGradient(0, -40, 4, 0, -40, 64);
+  pg.addColorStop(0, 'rgba(255,214,150,0.16)');
+  pg.addColorStop(1, 'rgba(255,190,110,0)');
+  g.fillStyle = pg; ell(g, 0, -40, 64, 68); g.fill();
+  g.restore();
+
+  if (p.iframe > 0 && Math.floor(p.iframe * 18) % 2 === 0) g.globalAlpha = 0.5;
+
+  g.save();
+  g.scale(p.flip ? -s : s, s);
+  if (p.state === 'dodge') g.rotate(p.dodgeSpin);
+  const leanAng = (moving ? 0.11 : 0) + (hurt ? -0.2 : 0) + (wind ? -0.12 : act ? 0.14 : 0);
+  g.rotate(leanAng);
+  g.translate(0, -bob);
+
+  // ---- cape / cloth tail (behind)
+  const sway = Math.sin(G.t * 3.2 + (moving ? t * 6 : 0)) * 3;
+  g.fillStyle = '#8d2b22';
+  poly(g, [[-9, -56], [4, -56], [2 + sway * 0.4, -14], [-11 + sway, -18]]);
+  g.fill(); ink(g, 2);
+  g.fillStyle = 'rgba(232,184,75,0.35)';
+  poly(g, [[-8, -54], [-4, -54], [-5 + sway * 0.3, -22], [-9 + sway * 0.7, -24]]);
+  g.fill();
+
+  // ---- legs
+  const l1 = walk * 5, l2 = -walk * 5;
+  g.fillStyle = COL.skin;
+  poly(g, [[-11, -34], [-3, -34], [-2 + l1, -7], [-10 + l1, -7]]); g.fill(); ink(g, 2);
+  poly(g, [[3, -34], [11, -34], [11 + l2, -7], [3 + l2, -7]]); g.fill(); ink(g, 2);
+  // knee highlights
+  g.fillStyle = 'rgba(255,220,180,0.13)';
+  poly(g, [[-10, -24], [-5, -24], [-4 + l1 * 0.6, -14], [-9 + l1 * 0.6, -14]]); g.fill();
+  // sandals
+  g.fillStyle = COL.goldD;
+  rr(g, -12 + l1, -8, 12, 5, 2); g.fill(); ink(g, 1.5);
+  rr(g, 1 + l2, -8, 12, 5, 2); g.fill(); ink(g, 1.5);
+
+  // ---- kilt
+  g.fillStyle = COL.linen;
+  poly(g, [[-13, -40], [13, -40], [17, -18], [-17, -18]]); g.fill(); ink(g, 2);
+  g.fillStyle = COL.linenSh;
+  for (let i = -2; i <= 2; i++) {
+    const sw = sway * (0.6 + i * 0.1);
+    poly(g, [[i * 6 - 2.4, -19], [i * 6 + 2.4, -19], [i * 6 + 3 + sw * 0.35, -6], [i * 6 - 3 + sw * 0.35, -6]]);
+    g.fill();
+  }
+  // belt + buckle
+  g.fillStyle = COL.goldD; rr(g, -14, -42, 28, 5, 2); g.fill(); ink(g, 1.6);
+  g.fillStyle = COL.gold; rr(g, -4, -43, 8, 7, 2); g.fill(); ink(g, 1.2);
+
+  // ---- torso
+  g.fillStyle = skinGrad(g, -62, -38);
+  poly(g, [[-12, -62], [12, -62], [16, -40], [10, -36], [-10, -36], [-16, -40]]);
+  g.fill(); ink(g, 2.2);
+  // muscle lines
+  g.strokeStyle = 'rgba(30,16,6,0.35)'; g.lineWidth = 1.4;
+  g.beginPath(); g.moveTo(0, -52); g.lineTo(0, -40); g.moveTo(-6, -46); g.lineTo(-2, -46); g.moveTo(2, -46); g.lineTo(6, -46); g.stroke();
+
+  // usekh collar (three bands)
+  g.fillStyle = COL.gold;
+  g.beginPath(); g.moveTo(-15, -60); g.quadraticCurveTo(0, -48, 15, -60); g.lineTo(15, -63); g.quadraticCurveTo(0, -51, -15, -63); g.closePath(); g.fill(); ink(g, 1.6);
+  g.fillStyle = COL.turq;
+  g.beginPath(); g.moveTo(-12, -60); g.quadraticCurveTo(0, -50, 12, -60); g.lineTo(12, -62); g.quadraticCurveTo(0, -53, -12, -62); g.closePath(); g.fill();
+  g.fillStyle = COL.lapis;
+  g.beginPath(); g.moveTo(-7, -60); g.quadraticCurveTo(0, -53, 7, -60); g.lineTo(7, -62); g.quadraticCurveTo(0, -56, -7, -62); g.closePath(); g.fill();
+
+  // ---- baldric across the chest
+  g.fillStyle = '#7a4a1c';
+  poly(g, [[-12, -60], [-8, -62], [12, -42], [9, -39]]); g.fill(); ink(g, 1.4);
+  g.fillStyle = COL.gold; ell(g, -1, -51, 2.6, 2.6); g.fill(); ink(g, 1);
+
+  // ---- pauldrons (both shoulders, angular)
+  g.fillStyle = COL.gold;
+  poly(g, [[6, -64], [26, -58], [23, -44], [5, -48]]); g.fill(); ink(g, 2.2);
+  g.fillStyle = COL.goldD;
+  poly(g, [[8, -55], [24, -50], [22, -44], [6, -48]]); g.fill(); ink(g, 1.4);
+  g.fillStyle = COL.turq; ell(g, 15, -56, 2.4, 2.4); g.fill();
+  g.fillStyle = COL.gold;
+  poly(g, [[-6, -64], [-24, -58], [-22, -47], [-5, -50]]); g.fill(); ink(g, 2.2);
+  g.fillStyle = COL.goldD;
+  poly(g, [[-8, -56], [-22, -51], [-21, -47], [-6, -49]]); g.fill(); ink(g, 1.4);
+
+  // ---- off arm
+  g.fillStyle = COL.skin;
+  poly(g, [[-15, -58], [-9, -58], [-11, -40], [-17, -41]]); g.fill(); ink(g, 2);
+  g.fillStyle = COL.goldD; rr(g, -18, -46, 9, 6, 2); g.fill(); ink(g, 1.4);
+  g.fillStyle = COL.skinL; ell(g, -15, -37, 3.4, 3.4); g.fill(); ink(g, 1.2);
+
+  // ---- weapon arm + khopesh
+  const armAng = wind ? -1.75 : act ? 1.85 : rec ? 1.25 : (moving ? 0.5 + walk * 0.45 : 0.55);
+  g.save();
+  g.translate(14, -56);
+  g.rotate(armAng);
+  g.fillStyle = COL.skin; rr(g, -4.5, -2, 9, 17, 3); g.fill(); ink(g, 2);
+  g.fillStyle = COL.goldD; rr(g, -5, 12, 10, 6, 2); g.fill(); ink(g, 1.4);
+  g.fillStyle = COL.skinL; ell(g, 0, 19, 3.6, 3.6); g.fill(); ink(g, 1.2);
+  g.save();
+  g.translate(0, 21); g.rotate(-1.15);
+  g.fillStyle = '#4a2f14'; rr(g, -2.6, -7, 5.2, 13, 2); g.fill(); ink(g, 1.2);
+  g.fillStyle = COL.gold; rr(g, -6.5, -8, 13, 3.4, 1.6); g.fill(); ink(g, 1.2);
+  g.beginPath();
+  g.moveTo(-3, -8);
+  g.quadraticCurveTo(14, -30, 3.2, -56);
+  g.quadraticCurveTo(-4.5, -38, -5.4, -8);
+  g.closePath();
+  g.fillStyle = '#ece4cc'; g.fill();
+  g.strokeStyle = INK; g.lineWidth = 1.6; g.stroke();
+  g.strokeStyle = 'rgba(255,255,245,0.85)'; g.lineWidth = 1.2;
+  g.beginPath(); g.moveTo(2, -11); g.quadraticCurveTo(12, -30, 3.4, -53); g.stroke();
+  g.restore();
+  g.restore();
+
+  // ---- head
+  g.save();
+  g.translate(0, -74);
+  // nemes lappets
+  g.fillStyle = COL.lapis;
+  poly(g, [[-14, -8], [-11, 16], [-6, 17], [-6, -6], [6, -6], [6, 17], [11, 16], [14, -8], [0, -14]]);
+  g.fill(); ink(g, 2);
+  g.strokeStyle = COL.gold; g.lineWidth = 1.3;
+  for (let i = -2; i <= 2; i++) {
+    g.beginPath(); g.moveTo(i * 5.2, -7); g.lineTo(i * 5.4, 16); g.stroke();
+  }
+  // face
+  g.fillStyle = COL.skinL;
+  poly(g, [[-8.5, -6], [8.5, -6], [9.5, 5], [4, 12], [-4, 12], [-9.5, 5]]); g.fill(); ink(g, 1.8);
+  // nose + mouth
+  g.strokeStyle = 'rgba(30,16,6,0.55)'; g.lineWidth = 1.3;
+  g.beginPath(); g.moveTo(1.5, -1); g.lineTo(2.4, 4); g.lineTo(0.6, 4.6); g.stroke();
+  g.beginPath(); g.moveTo(-2.5, 8); g.lineTo(2.5, 8); g.stroke();
+  // kohl eye + brow
+  g.fillStyle = '#f4ead0'; ell(g, -3.4, -1, 2.6, 1.7); g.fill();
+  g.fillStyle = '#120a03'; ell(g, -2.9, -1, 1.2, 1.4); g.fill();
+  g.strokeStyle = '#120a03'; g.lineWidth = 1.8;
+  g.beginPath(); g.moveTo(-7.5, -3.4); g.lineTo(-1.2, -2.8); g.stroke();
+  g.strokeStyle = 'rgba(46,196,182,0.8)'; g.lineWidth = 1.2;
+  g.beginPath(); g.moveTo(-6.6, -0.6); g.lineTo(-8.4, 1.4); g.stroke();
+  // headdress dome
+  g.fillStyle = COL.lapis;
+  g.beginPath(); g.ellipse(0, -8, 12, 9, 0, Math.PI, Math.PI * 2); g.fill(); ink(g, 1.6);
+  g.strokeStyle = COL.gold; g.lineWidth = 1.2;
+  g.beginPath(); g.moveTo(-11, -9); g.quadraticCurveTo(0, -19, 11, -9); g.stroke();
+  // circlet
+  g.fillStyle = COL.gold; rr(g, -10.5, -10.5, 21, 4, 2); g.fill(); ink(g, 1.2);
+  // beard
+  g.fillStyle = COL.lapis;
+  poly(g, [[-3.6, 11], [3.6, 11], [2.2, 17], [-2.2, 17]]); g.fill(); ink(g, 1.2);
+  g.restore();
+
+  g.restore();
+  g.restore();
+
+  // rage aura
+  if (G.rage >= G.rageMax) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    const a = 0.14 + Math.sin(G.t * 5) * 0.05;
+    const rg = g.createRadialGradient(p.x, p.y - 14, 6, p.x, p.y - 14, 60);
+    rg.addColorStop(0, `rgba(46,196,182,${a * 2})`);
+    rg.addColorStop(1, 'rgba(46,196,182,0)');
+    g.fillStyle = rg; ell(g, p.x, p.y - 14, 60, 60); g.fill();
+    g.restore();
+  }
+}
+
+/* =========================================================
+   JACKAL SERVANTS — three variants
+   ========================================================= */
+function drawJackal(g, e) {
+  const v = e.variant || 0;             // 0 shield, 1 spear, 2 swift
+  const s = (e.r / 19) * (v === 2 ? 0.82 : v === 0 ? 1.12 : 1);
+  const t = e.anim;
+  const walk = e.moving ? Math.sin(t * 12) : 0;
+  const wind = e.state === 'wind';
+  const strike = e.state === 'lunge';
+
+  g.save();
+  g.translate(e.x, e.y);
+  g.fillStyle = 'rgba(16,8,2,0.4)';
+  ell(g, 0, 3, 21 * s, 7 * s); g.fill();
+
+  g.save();
+  g.scale(e.flip ? -s : s, s);
+  const bob = e.moving ? Math.abs(Math.sin(t * 12)) * 1.8 : Math.sin(G.t * 2 + e.x) * 0.8;
+  g.translate(0, -bob);
+  g.rotate(wind ? -0.12 : strike ? 0.16 : 0);
+
+  // ---- legs
+  g.fillStyle = '#20150a';
+  poly(g, [[-9, -26], [-2, -26], [-1 + walk * 4, -4], [-8 + walk * 4, -4]]); g.fill(); ink(g, 1.8);
+  poly(g, [[2, -26], [9, -26], [9 - walk * 4, -4], [2 - walk * 4, -4]]); g.fill(); ink(g, 1.8);
+
+  // ---- skirt
+  g.fillStyle = v === 0 ? '#3a2a12' : '#2a1d0c';
+  poly(g, [[-11, -34], [11, -34], [14, -14], [-14, -14]]); g.fill(); ink(g, 1.8);
+  g.fillStyle = 'rgba(232,184,75,0.25)';
+  poly(g, [[-10, -32], [10, -32], [11, -26], [-11, -26]]); g.fill();
+
+  // ---- torso
+  const tg = g.createLinearGradient(0, -52, 0, -30);
+  tg.addColorStop(0, '#2e1e0d'); tg.addColorStop(1, '#140c04');
+  g.fillStyle = tg;
+  poly(g, [[-12, -52], [12, -52], [14, -33], [-14, -33]]); g.fill(); ink(g, 2);
+
+  // ---- armor bits per variant
+  if (v === 0) {
+    // shield arm (front)
+    g.fillStyle = COL.goldD;
+    ell(g, -15, -40, 11, 13); g.fill(); ink(g, 2);
+    g.fillStyle = COL.lapis; ell(g, -15, -40, 7, 9); g.fill();
+    g.fillStyle = COL.gold; ell(g, -15, -40, 2.6, 2.6); g.fill();
+  } else if (v === 1) {
+    // spear
+    g.save(); g.translate(12, -42); g.rotate(wind ? -0.5 : -0.08);
+    g.fillStyle = '#5a3a18'; rr(g, -1.8, -34, 3.6, 60, 2); g.fill();
+    g.fillStyle = '#d9cfa8'; poly(g, [[-4, -34], [4, -34], [0, -48]]); g.fill(); ink(g, 1.2);
+    g.restore();
+  } else {
+    // twin blades
+    g.save(); g.translate(-13, -40); g.rotate(wind ? -1.1 : 0.5);
+    g.fillStyle = '#d9cfa8'; poly(g, [[-2, 0], [2, 0], [1, -18]]); g.fill(); ink(g, 1.1);
+    g.restore();
+    g.save(); g.translate(13, -40); g.rotate(wind ? -1.1 : 0.5);
+    g.fillStyle = '#d9cfa8'; poly(g, [[-2, 0], [2, 0], [1, -18]]); g.fill(); ink(g, 1.1);
+    g.restore();
+  }
+
+  // ---- shoulders
+  g.fillStyle = COL.goldD;
+  ell(g, -12, -50, 6.5, 5.5); g.fill(); ink(g, 1.4);
+  ell(g, 12, -50, 6.5, 5.5); g.fill(); ink(g, 1.4);
+
+  // ---- head (jackal profile)
+  g.save();
+  g.translate(0, -60);
+  g.fillStyle = '#1a1108';
+  // ears
+  poly(g, [[-11, -4], [-5, -24], [-1, -3]]); g.fill(); ink(g, 1.6);
+  poly(g, [[11, -4], [5, -24], [1, -3]]); g.fill(); ink(g, 1.6);
+  g.fillStyle = COL.goldD;
+  poly(g, [[-9, -5], [-5, -19], [-3, -5]]); g.fill();
+  poly(g, [[9, -5], [5, -19], [3, -5]]); g.fill();
+  // skull + muzzle
+  ell(g, 0, 0, 9.5, 8.5); g.fill(); ink(g, 1.8);
+  poly(g, [[-6, 3], [6, 3], [4.5, 15], [-4.5, 15]]); g.fill(); ink(g, 1.6);
+  g.fillStyle = '#0a0602'; ell(g, 0, 14, 3, 1.8); g.fill();
+  // eyes
+  const ec = wind ? '#ff5a3c' : '#4de0d0';
+  g.fillStyle = ec; g.shadowColor = ec; g.shadowBlur = 8;
+  ell(g, -4, -1, 2, 1.7); g.fill(); ell(g, 4, -1, 2, 1.7); g.fill();
+  g.shadowBlur = 0;
+  // gold band
+  g.fillStyle = COL.gold; rr(g, -9, -6, 18, 2.6, 1.2); g.fill();
+  g.restore();
+
+  g.restore();
+  g.restore();
+
+  if (e.flash > 0) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = Math.min(0.3, e.flash * 1.8);
+    g.fillStyle = '#ffe9c0'; ell(g, e.x, e.y - 22 * s, 14 * s, 24 * s); g.fill(); g.restore();
+  }
+  if (wind) {
+    g.save();
+    g.strokeStyle = 'rgba(255,80,50,' + (0.45 + Math.sin(G.t * 30) * 0.2) + ')';
+    g.lineWidth = 2.6; ell(g, e.x, e.y + 3, 24 * s, 9 * s); g.stroke(); g.restore();
+  }
+}
+
+/* =========================================================
+   ANUBIS — the scale's warden
+   ========================================================= */
+function drawBoss(g, b) {
+  const s = b.r / 56;
+  const t = G.t;
+  const walk = b.moving ? Math.sin(b.anim * 6) : 0;
+  const bob = b.moving ? Math.abs(Math.sin(b.anim * 6)) * 2.4 : Math.sin(t * 1.6) * 1.2;
+  const hurtK = b.flash > 0 ? b.flash * 4 : 0;
+
+  g.save();
+  g.translate(b.x, b.y);
+
+  // ember aura
+  g.save(); g.globalCompositeOperation = 'lighter';
+  const aur = g.createRadialGradient(0, -40, 20, 0, -40, 150);
+  const col = b.phase === 3 ? '255,70,40' : b.phase === 2 ? '255,120,50' : '255,160,80';
+  aur.addColorStop(0, `rgba(${col},0.13)`);
+  aur.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = aur; ell(g, 0, -40, 150, 130); g.fill();
+  g.restore();
+
+  g.fillStyle = 'rgba(12,6,1,0.5)'; ell(g, 0, 6, 78 * s, 20 * s); g.fill();
+  g.fillStyle = 'rgba(12,6,1,0.28)'; ell(g, 0, 8, 96 * s, 26 * s); g.fill();
+
+  g.save();
+  g.scale(b.flip ? -s : s, s);
+  g.translate(hurtK * 2, -bob);
+  if (b.stagger > 0) g.rotate(0.12 * Math.sin(t * 9));
+
+  // ---- cape
+  const csway = Math.sin(t * 2.4) * 4 + (b.moving ? walk * 3 : 0);
+  const cg = g.createLinearGradient(0, -120, 0, 10);
+  cg.addColorStop(0, '#3d0f0c'); cg.addColorStop(1, '#180504');
+  g.fillStyle = cg;
+  poly(g, [[-34, -120], [34, -120], [46 + csway, -20], [10 + csway * 0.6, -34], [-14 + csway, -18], [-48 + csway, -26]]);
+  g.fill(); ink(g, 3);
+
+  // ---- legs
+  g.fillStyle = '#120b04';
+  poly(g, [[-30, -60], [-6, -60], [-8 + walk * 5, -2], [-32 + walk * 5, -2]]); g.fill(); ink(g, 3);
+  poly(g, [[6, -60], [30, -60], [32 - walk * 5, -2], [8 - walk * 5, -2]]); g.fill(); ink(g, 3);
+  // greaves
+  g.fillStyle = COL.goldD;
+  poly(g, [[-31 + walk * 5, -16], [-9 + walk * 5, -16], [-9 + walk * 5, -2], [-32 + walk * 5, -2]]); g.fill(); ink(g, 2);
+  poly(g, [[9 - walk * 5, -16], [31 - walk * 5, -16], [32 - walk * 5, -2], [10 - walk * 5, -2]]); g.fill(); ink(g, 2);
+
+  // ---- skirt strips
+  g.fillStyle = COL.linen;
+  poly(g, [[-38, -78], [38, -78], [44, -34], [-44, -34]]); g.fill(); ink(g, 3);
+  g.fillStyle = COL.linenSh;
+  for (let i = -3; i <= 3; i++) {
+    const sw = Math.sin(t * 2.6 + i) * 2.2;
+    poly(g, [[i * 11 - 4, -36], [i * 11 + 4, -36], [i * 11 + 5 + sw, -16], [i * 11 - 5 + sw, -16]]);
+    g.fill();
+  }
+  g.fillStyle = COL.gold; rr(g, -40, -80, 80, 6, 3); g.fill(); ink(g, 2);
+
+  // ---- torso
+  const tg = g.createLinearGradient(0, -140, 0, -70);
+  tg.addColorStop(0, '#4a3318'); tg.addColorStop(0.5, '#2a1c0c'); tg.addColorStop(1, '#150d05');
+  g.fillStyle = tg;
+  poly(g, [[-40, -142], [40, -142], [46, -80], [22, -70], [-22, -70], [-46, -80]]);
+  g.fill(); ink(g, 3);
+  // gold trim on the torso edges
+  g.strokeStyle = 'rgba(232,184,75,0.55)'; g.lineWidth = 2.4;
+  g.beginPath(); g.moveTo(-40, -140); g.lineTo(-46, -80); g.stroke();
+  g.beginPath(); g.moveTo(40, -140); g.lineTo(46, -80); g.stroke();
+  // engraved glyphs on the chest
+  g.strokeStyle = 'rgba(232,184,75,0.30)'; g.lineWidth = 2;
+  for (let i = 0; i < 3; i++) {
+    g.beginPath(); g.moveTo(-30 + i * 30, -132); g.lineTo(-30 + i * 30, -96); g.stroke();
+  }
+  glyph(g, -18, -114, 0.9, 1, 'rgba(232,184,75,0.35)');
+  glyph(g, 18, -114, 0.9, 0, 'rgba(232,184,75,0.35)');
+
+  // ---- chest plate
+  g.fillStyle = COL.gold;
+  poly(g, [[-34, -136], [34, -136], [26, -96], [0, -86], [-26, -96]]); g.fill(); ink(g, 2.6);
+  g.fillStyle = COL.lapis;
+  poly(g, [[-22, -130], [22, -130], [16, -104], [0, -96], [-16, -104]]); g.fill(); ink(g, 1.8);
+  g.fillStyle = COL.turq; ell(g, 0, -112, 9, 11); g.fill(); ink(g, 1.6);
+  g.fillStyle = 'rgba(255,255,255,0.35)'; ell(g, -2.5, -116, 3, 4); g.fill();
+
+  // ---- pauldrons with spikes
+  [-1, 1].forEach((sd) => {
+    g.fillStyle = COL.goldD;
+    poly(g, [[sd * 40, -140], [sd * 62, -132], [sd * 58, -108], [sd * 38, -114]]); g.fill(); ink(g, 2.4);
+    g.fillStyle = COL.gold;
+    poly(g, [[sd * 44, -140], [sd * 56, -134], [sd * 54, -126], [sd * 42, -130]]); g.fill();
+    g.fillStyle = '#d9cfa8';
+    poly(g, [[sd * 58, -136], [sd * 70, -128], [sd * 56, -120]]); g.fill(); ink(g, 1.6);
+  });
+
+  // ---- staff arm
+  const raise = b.armRaise || 0;
+  g.save();
+  g.translate(52, -132); g.rotate(-0.2 - raise * 1.45);
+  g.fillStyle = '#2a1c0b'; rr(g, -10, 0, 20, 50, 7); g.fill(); ink(g, 2.4);
+  g.fillStyle = COL.goldD; rr(g, -11, 42, 22, 12, 4); g.fill(); ink(g, 1.8);
+  g.save();
+  g.translate(0, 54); g.rotate(0.06);
+  g.fillStyle = '#4a2f14'; rr(g, -4.5, -80, 9, 150, 3); g.fill(); ink(g, 2);
+  g.strokeStyle = COL.gold; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(0, -86); g.lineTo(0, -110); g.stroke();
+  g.beginPath(); g.ellipse(0, -116, 10, 12, 0, 0, 7); g.stroke();
+  if (b.telegraph > 0) {
+    g.fillStyle = `rgba(255,90,50,${0.55 + Math.sin(G.t * 22) * 0.35})`;
+    ell(g, 0, -116, 13, 15); g.fill();
+  }
+  g.restore();
+  g.restore();
+
+  // ---- off arm
+  g.fillStyle = '#2a1c0b';
+  poly(g, [[-58, -130], [-44, -128], [-42, -84], [-58, -86]]); g.fill(); ink(g, 2.4);
+  g.fillStyle = COL.goldD; rr(g, -59, -96, 18, 10, 3); g.fill(); ink(g, 1.6);
+
+  // ---- head (jackal, long muzzle)
+  g.save();
+  g.translate(0, -168);
+  if (hurtK > 0) g.rotate(-0.06 * hurtK);
+  // ears
+  g.fillStyle = '#120b04';
+  poly(g, [[-24, -10], [-12, -62], [-3, -8]]); g.fill(); ink(g, 2.6);
+  poly(g, [[24, -10], [12, -62], [3, -8]]); g.fill(); ink(g, 2.6);
+  g.fillStyle = COL.goldD;
+  poly(g, [[-19, -12], [-12, -50], [-7, -11]]); g.fill();
+  poly(g, [[19, -12], [12, -50], [7, -11]]); g.fill();
+  // skull
+  g.fillStyle = '#1a1108';
+  ell(g, 0, 0, 25, 22); g.fill(); ink(g, 2.8);
+  // muzzle
+  poly(g, [[-10, 4], [10, 4], [7, 36], [-7, 36]]); g.fill(); ink(g, 2.4);
+  g.fillStyle = '#0a0602'; ell(g, 0, 34, 6, 3.4); g.fill();
+  // teeth
+  g.fillStyle = '#e8e2cc';
+  for (let i = -1; i <= 1; i++) { poly(g, [[i * 4 - 1.6, 26], [i * 4 + 1.6, 26], [i * 4, 31]]); g.fill(); }
+  // eyes
+  const eyeCol = b.telegraph > 0 ? '#ff3b2a' : (b.phase === 3 ? '#ff6a3a' : '#57e6d6');
+  g.fillStyle = eyeCol; g.shadowColor = eyeCol; g.shadowBlur = 20;
+  ell(g, -9, -2, 4.6, 3.6); g.fill(); ell(g, 9, -2, 4.6, 3.6); g.fill();
+  g.shadowBlur = 0;
+  // nemes stripes
+  g.strokeStyle = COL.gold; g.lineWidth = 2.4;
+  g.beginPath(); g.moveTo(-24, -6); g.quadraticCurveTo(0, -14, 24, -6); g.stroke();
+  g.beginPath(); g.moveTo(-23, 2); g.quadraticCurveTo(0, -5, 23, 2); g.stroke();
+  g.restore();
+
+  g.restore();
+  g.restore();
+
+  if (b.telegraph > 0) {
+    const a = 0.22 + Math.sin(G.t * 18) * 0.1;
+    g.save();
+    g.strokeStyle = `rgba(255,70,40,${a + 0.22})`; g.lineWidth = 4;
+    ell(g, b.x, b.y + 6, 92 * s, 32 * s); g.stroke();
+    g.restore();
+  }
+  if (b.flash > 0) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = Math.min(0.26, b.flash * 1.5);
+    g.fillStyle = '#ffe9c0'; ell(g, b.x, b.y - 90 * s, 46 * s, 80 * s); g.fill(); g.restore();
+  }
+}
+
+</script>
+<script>
+/* ===========================================================
    ظل حورس — light: mid parallax layer, dynamic light, dust, grade
    =========================================================== */
 'use strict';
@@ -1898,10 +2382,17 @@ function damagePlayer(p, amount, from) {
 }
 
 /* ================= ENEMIES ================= */
-function makeJackal(x, y) {
+let jackalSeq = 0;
+function makeJackal(x, y, variant) {
+  const v = variant === undefined ? (jackalSeq++ % 3) : variant;
+  const st = [
+    { r: 25, hp: 64, sp: 92 },
+    { r: 24, hp: 50, sp: 110 },
+    { r: 18, hp: 34, sp: 148 }
+  ][v];
   return {
-    type: 'jackal', x, y, vx: 0, vy: 0, r: 24, hp: 52, maxhp: 52,
-    speed: 108 + Math.random() * 26, alive: true, flash: 0, state: 'chase',
+    type: 'jackal', variant: v, x, y, vx: 0, vy: 0, r: st.r, hp: st.hp, maxhp: st.hp,
+    speed: st.sp + Math.random() * 18, alive: true, flash: 0, state: 'chase',
     t: 0, cd: rand(0.2, 1.0), anim: 0, moving: false, flip: false, hurt: 0
   };
 }
@@ -2283,7 +2774,7 @@ function startGame() {
 function spawnWave() {
   const w = WAVES[G.waveIdx];
   if (!w) { startBraziers(); return; }
-  for (let i = 0; i < w.jackals; i++) spawnEnemy(makeJackal(spawnPoint().x, spawnPoint().y));
+  for (let i = 0; i < w.jackals; i++) { const sp = spawnPoint(); spawnEnemy(makeJackal(sp.x, sp.y, i % 3)); }
   for (let i = 0; i < w.scorpions; i++) spawnEnemy(makeScorpion(spawnPoint().x, spawnPoint().y));
   addText(G.player.x, G.player.y - 110, 'الموجة ' + (G.waveIdx + 1), '#ffd166', 26);
   G.waveIdx++;
