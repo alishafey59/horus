@@ -115,6 +115,9 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 #ragefill { height: 100%; width: 0%; background: linear-gradient(90deg, #7d1f14, #ff7a3c); }
 body.raging #grade { box-shadow: inset 0 0 160px rgba(190,40,20,0.55); }
 
+.btn.heavy.ready { box-shadow: 0 0 20px rgba(255,180,80,0.8); border-color: rgba(255,220,150,0.9); }
+.btn.heavy.cooling { opacity: 0.45; }
+
 </style>
 </head>
 <body>
@@ -6497,7 +6500,7 @@ function initPlayer() {
 const P = {
   obj: null, x: 0, z: 6, y: 0, yaw: Math.PI, speed: 5.2,
   hp: 120, maxhp: 120, state: 'idle', t: 0, anim: 0,
-  atk: null, atkPhase: '', atkT: 0, hitSet: null, vx: 0, vz: 0, warp: null, buf: null, dodgeT: 0, dmgBuff: 0, rage: 0, rageT: 0,
+  atk: null, atkPhase: '', atkT: 0, hitSet: null, vx: 0, vz: 0, warp: null, buf: null, dodgeT: 0, dmgBuff: 0, rage: 0, rageT: 0, chargeT: 0, chargeCd: 0, heavyWas: false,
   dodgeCd: 0, iframe: 0, combo: 0, comboT: 0, shake: 0
 };
 
@@ -6508,7 +6511,8 @@ const ATK3 = {
     { wind: 0.15, active: 0.12, rec: 0.18, dmg: 10, range: 2.7, arc: 2.0, kb: 1.5, clipRate: 2.1, stop: 0.055, shake: 0.06 },
     { wind: 0.2, active: 0.14, rec: 0.26, dmg: 25, range: 2.9, arc: 2.4, kb: 4, clipRate: 1.7, stop: 0.11, shake: 0.13 }
   ],
-  heavy: { wind: 0.30, active: 0.17, rec: 0.38, dmg: 40, range: 3.2, arc: 2.6, kb: 7, clipRate: 1.25, stop: 0.11, shake: 0.13 }
+  heavy: { wind: 0.30, active: 0.17, rec: 0.38, dmg: 40, range: 3.2, arc: 2.6, kb: 7, clipRate: 1.25, stop: 0.11, shake: 0.13 },
+  charged: { wind: 0.28, active: 0.20, rec: 0.42, dmg: 40, range: 3.4, arc: 3.2, kb: 8, clipRate: 1.05, stop: 0.14, shake: 0.20, shock: 3.0 }
 };
 
 function startRage() {
@@ -6609,7 +6613,23 @@ function playerUpdate(dt) {
     return;
   }
   if (p.locked) { EDGE.atk = false; EDGE.heavy = false; p.buf = null; }
-  if (EDGE.heavy) { p.buf = { kind: 'heavy', t: 0.15 }; EDGE.heavy = false; }
+  /* heavy is charge-based: hold 0.8s and let go for the shockwave */
+  const hd = !!IN.heavy;
+  if (hd) p.chargeT = Math.min(1.5, (p.chargeT || 0) + dt);
+  if (!hd && p.heavyWas) {
+    const charged = (p.chargeT || 0) >= 0.8 && (p.chargeCd || 0) <= 0;
+    p.buf = { kind: charged ? 'charged' : 'heavy', t: 0.15 };
+    if (charged) p.chargeCd = 6;
+    p.chargeT = 0;
+  }
+  p.heavyWas = hd;
+  p.chargeCd = Math.max(0, (p.chargeCd || 0) - dt);
+  EDGE.heavy = false;
+  const hbtn = document.getElementById('btnHeavy');
+  if (hbtn) {
+    hbtn.classList.toggle('ready', (p.chargeT || 0) >= 0.8 && (p.chargeCd || 0) <= 0);
+    hbtn.classList.toggle('cooling', (p.chargeCd || 0) > 0);
+  }
   if (EDGE.atk) { p.buf = { kind: 'light', t: 0.15 }; EDGE.atk = false; }
   if (p.buf) {
     p.buf.t -= dt;
@@ -6644,7 +6664,7 @@ function startAttack(kind) {
   const p = P;
   p.warp = null;
   const list = ATK3.light;
-  const a = kind === 'heavy' ? ATK3.heavy : list[p.combo % list.length];
+  const a = kind === 'charged' ? ATK3.charged : (kind === 'heavy' ? ATK3.heavy : list[p.combo % list.length]);
   p.state = 'attack'; p.atk = a; p.atkPhase = 'wind'; p.atkT = 0; p.hitSet = new Set();
   playAnim('Sword_Attack', { once: true, force: true, fade: 0.06, speed: a.clipRate || 1.6 });
   if (kind === 'light') { p.combo = (p.combo + 1) % list.length; p.comboT = 1.2; } else p.combo = 0;
@@ -6663,6 +6683,22 @@ function startAttack(kind) {
 
 function hitEnemies(a, p) {
   if (!p.hitSet) p.hitSet = new Set();
+  if (a.shock) {
+    /* the charged blow throws everyone around you, arc or not */
+    ENEMIES.forEach((e) => {
+      if (!e.alive) return;
+      const dx = e.x - p.x, dz = e.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d > a.shock + e.r) return;
+      if (p.hitSet.has(e)) return;
+      p.hitSet.add(e);
+      damageEnemy(e, a.dmg * 0.6, dx / d, dz / d, a.kb);
+      e.state = 'stagger'; e.t = 1.2;
+      if (typeof eAnim === 'function') eAnim(e, 'Hit_Chest', true);
+    });
+    p.shake = Math.min(0.6, p.shake + 0.2);
+    if (typeof spawnSpark === 'function') spawnSpark(p.x, 0.4, p.z, 26);
+  }
   ENEMIES.forEach((e) => {
     if (!e.alive || p.hitSet.has(e)) return;
     const dx = e.x - p.x, dz = e.z - p.z;
