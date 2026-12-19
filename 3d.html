@@ -5305,10 +5305,10 @@ function carveGlyph(g, kind) {
 /* =========================================================
    lighting
    ========================================================= */
-const hemi = new THREE.HemisphereLight(0x24405c, 0x0a0604, 0.16);
+const hemi = new THREE.HemisphereLight(0x1b3048, 0x070503, 0.028);
 scene.add(hemi);
 
-const sun = new THREE.DirectionalLight(0xffb877, 0.75);
+const sun = new THREE.DirectionalLight(0xa8c6f0, 0.42);
 sun.position.set(9, 20, 12);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
@@ -5317,18 +5317,24 @@ sun.shadow.camera.top = 22; sun.shadow.camera.bottom = -22;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 70;
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.035;
-sun.shadow.radius = 2.5;
+sun.shadow.radius = 4.0;
 scene.add(sun, sun.target);
 
 /* warm fill that rides with the camera so the hero is never a silhouette */
-const camFill = new THREE.PointLight(0xffd2a0, 1.6, 16, 2);
+const camFill = new THREE.PointLight(0xffd2a0, 0.42, 9, 2);
 camFill.position.set(0, 0.6, 0);
 camera.add(camFill);
 scene.add(camera);
 
-const moon = new THREE.SpotLight(0x7fc4ff, 9, 34, 0.34, 0.6, 1.6);
+const moon = new THREE.SpotLight(0x8fc4ff, 26, 40, 0.30, 0.45, 1.2);
 moon.position.set(-3, 20, -4);
 moon.target.position.set(0, 0, -2);
+moon.castShadow = true;
+moon.shadow.mapSize.set(512, 512);
+moon.shadow.camera.near = 4; moon.shadow.camera.far = 40;
+moon.shadow.bias = -0.0009;
+moon.shadow.normalBias = 0.05;
+moon.shadow.radius = 3.5;
 scene.add(moon, moon.target);
 
 /* cold moonlight spilling through the gateway: the second colour family */
@@ -5336,16 +5342,28 @@ const gateLight = new THREE.PointLight(0x5fa8ff, 26, 16, 2);
 gateLight.position.set(0, 4.2, -18.4);
 scene.add(gateLight);
 
-const rim = new THREE.DirectionalLight(0x6aa8ff, 1.35);
+const rim = new THREE.DirectionalLight(0x6aa8ff, 0.45);
 rim.position.set(-7, 7, -16);
 scene.add(rim, rim.target);
 
 const TORCH_LIGHTS = [];
 function addTorchLight(x, y, z) {
-  const l = new THREE.PointLight(0xff8a3c, 4.6, 12, 2);
+  const l = new THREE.PointLight(0xff8a3c, 9.5, 9.5, 2);
   l.position.set(x, y, z);
   scene.add(l);
   TORCH_LIGHTS.push(l);
+  /* the first four braziers also throw real shadows (one spot each, so one shadow map each) */
+  if (TORCH_LIGHTS.length <= 2) {
+    const sp = new THREE.SpotLight(0xff8a3c, 7.0, 11, 1.02, 0.55, 1.6);
+    sp.position.set(x, y, z);
+    sp.target.position.set(x, 0, z);
+    sp.castShadow = true;
+    sp.shadow.mapSize.set(512, 512);
+    sp.shadow.camera.near = 0.4; sp.shadow.camera.far = 12;
+    sp.shadow.bias = -0.0015; sp.shadow.normalBias = 0.04; sp.shadow.radius = 3;
+    scene.add(sp, sp.target);
+    l.userData.spot = sp;
+  }
   return l;
 }
 
