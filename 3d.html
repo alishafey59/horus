@@ -64,13 +64,17 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 .btn.atk{width:84px;height:84px;right:6px;bottom:6px;background:linear-gradient(180deg,#ffdf9c,#e0a53f)}
 .btn.heavy{width:68px;height:68px;right:92px;bottom:0}
 .btn.dodge{width:60px;height:60px;right:2px;bottom:94px}
+.btn.rage{width:58px;height:58px;right:70px;bottom:92px}
 @media (max-width:340px){
-  #objective{font-size:11px;max-width:58vw;line-height:1.25}
+  #buttons{transform:scale(.78);transform-origin:bottom right;right:6px;bottom:6px}
+  #subs{bottom:calc(160px + env(safe-area-inset-bottom,0px));font-size:12px;max-width:90vw;padding:7px 10px}
+  #objective{font-size:10px;max-width:50vw;line-height:1.2}
   #waveinfo{font-size:10px;max-width:46vw;top:96px;right:10px}
   #bossname{font-size:11px}
   #subs{font-size:12px;max-width:92vw}
   #bossbar{width:74%;bottom:calc(96px + env(safe-area-inset-bottom,0px))}
-  #hpwrap{max-width:46vw;top:10px;right:10px}
+  #hpwrap{max-width:42vw;top:8px;right:8px;padding:5px 7px 4px}
+  #ragewrap{left:auto;right:8px;transform:none;top:62px;bottom:auto;width:42vw}
   #objective{top:10px;left:10px;padding:6px 10px}
 }
 @media (max-height:420px){#stickbase{left:56px;bottom:46px;width:108px;height:108px}#stickknob{width:48px;height:48px}
@@ -134,6 +138,8 @@ body.raging #grade { box-shadow: inset 0 0 160px rgba(190,40,20,0.55); }
 
 .btn.heavy.ready { box-shadow: 0 0 20px rgba(255,180,80,0.8); border-color: rgba(255,220,150,0.9); }
 .btn.heavy.cooling { opacity: 0.45; }
+
+@media (max-width:340px){#subs{bottom:calc(158px + env(safe-area-inset-bottom,0px));max-width:90vw;font-size:12px}}
 
 </style>
 </head>
@@ -6147,7 +6153,7 @@ function loadSarcophagi() {
       root.updateMatrixWorld(true);
       const bb2 = new THREE.Box3().setFromObject(root);
       window.__BLOCKERS = window.__BLOCKERS || [];
-      window.__BLOCKERS.push({ m: root, bb: bb2 });
+      window.__BLOCKERS.push({ m: root, bb: bb2, camBox: true });
       window.__COLLIDERS = window.__COLLIDERS || [];
       window.__COLLIDERS.push(root);
     }, undefined, () => {});
@@ -7011,17 +7017,44 @@ function lerpAngle(a, b, t) {
 }
 function angDiff(a, b) { return ((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI; }
 
-const camState = { yaw: Math.PI, d: 6.4, mode: 'normal' };
+const camState = { yaw: Math.PI, d: 3.8, mode: 'normal' };
 const CAM_DIST = 3.8, CAM_HEIGHT = 3.0, CAM_MIN = 2.8;
 
-function camSpotFor(yaw, p) {
-  const fx = Math.sin(yaw), fz = Math.cos(yaw);
-  const rx = fz, rz = -fx;
-  return {
-    wx: p.x - fx * CAM_DIST + rx * 1.05,
-    wy: CAM_HEIGHT + p.obj.position.y * 0.4,
-    wz: p.z - fz * CAM_DIST + rz * 1.05
-  };
+/* camera-blocking boxes: statues + sarcophagi (their winding/geometry is unreliable, so use AABBs).
+   The hall itself is handled by window.__collide (accurate raycast on real geometry). */
+function camBoxList() {
+  /* every blocker already carries an AABB (columns, walls, statues, sarcophagi). Segment-vs-AABB is
+     exact enough for camera clearance and costs microseconds, unlike a 387k-tri raycast per probe. */
+  return (window.__BLOCKERS || []).filter((b) => b.bb).map((b) => b.bb);
+}
+/* is the straight line from `from` to `pos` blocked? */
+function camBlocked(from, pos, boxes, pad) {
+  const dv = new THREE.Vector3().subVectors(pos, from);
+  const dl = dv.length();
+  if (dl < 1e-4) return true;
+  dv.multiplyScalar(1 / dl);
+  let hit = null;
+  for (let i = 0; i < boxes.length; i++) {
+    const bb = boxes[i];
+    /* a box whose top is below the camera is not in the way: we are looking down over it */
+    if (pos.y > bb.max.y + 0.15) continue;
+    const t = segAABB(from, dv, dl, bb);
+    if (t !== null && (hit === null || t < hit)) hit = t;
+  }
+  return hit !== null && hit < dl - (pad || 0.35);
+}
+/* push a candidate out until it is at least CAM_MIN from both the head and the feet */
+function camMinDist(cand, head, feet) {
+  const c = cand.clone();
+  for (let k = 0; k < 6; k++) {
+    const dh = c.distanceTo(head), df = c.distanceTo(feet);
+    if (dh >= CAM_MIN + 0.05 && df >= CAM_MIN + 0.05) break;
+    const dir = new THREE.Vector3().subVectors(c, head);
+    const L = dir.length() || 1;
+    dir.multiplyScalar(1 / L);
+    c.copy(head).add(dir.multiplyScalar((CAM_MIN + 0.12) * (1 + k * 0.2)));
+  }
+  return c;
 }
 
 function cameraUpdate(dt) {
@@ -7041,95 +7074,78 @@ function cameraUpdate(dt) {
     return;
   }
   camState.yaw = lerpAngle(camState.yaw, p.yaw, 1 - Math.pow(0.02, dt));
-  /* hall pieces: accurate geometry raycast. statues: boxes (their winding is inverted) */
-  const boxes = (window.__BLOCKERS || []).filter((b) => b.m && b.m.material && typeof STATUE_MAT !== 'undefined' && b.m.material === STATUE_MAT).map((b) => b.bb);
+  const boxes = camBoxList();
   const head = new THREE.Vector3(p.x, 1.85, p.z);
+  const feet = new THREE.Vector3(p.x, 0, p.z);
 
-  const clearFor = (yaw) => {
-    const s = camSpotFor(yaw, p);
-    const dv = new THREE.Vector3(s.wx - head.x, s.wy - head.y, s.wz - head.z);
-    const dl = dv.length();
-    dv.multiplyScalar(1 / dl);
-    let hit = window.__collide ? window.__collide(head, dv, dl) : null;
-    for (let i = 0; i < boxes.length; i++) {
-      const t = segAABB(head, dv, dl, boxes[i]);
-      if (t !== null && (hit === null || t < hit)) hit = t;
-    }
-    return { spot: s, usable: hit === null ? dl : Math.max(0, hit - 0.30), hit };
+  const spotFor = (yaw, d) => {
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const side = 1.05 * (d / CAM_DIST);
+    return new THREE.Vector3(p.x - fx * d + fz * side, CAM_HEIGHT + p.obj.position.y * 0.4, p.z - fz * d - fx * side);
   };
 
+  /* 1) the normal behind-the-shoulder spot, trying 9 yaw offsets, shrinking the boom if needed */
   const offs = [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4];
-  let pick = null, pickYaw = camState.yaw;
-  for (let i = 0; i < offs.length; i++) {
-    const c = clearFor(camState.yaw + offs[i]);
-    if (c.usable >= CAM_MIN) { pick = c; pickYaw = camState.yaw + offs[i]; break; }
-    if (!pick || c.usable > pick.usable) { pick = c; pickYaw = camState.yaw + offs[i]; }
-  }
-
-  let mode = 'normal';
-  let want;
-  if (pick && pick.usable >= CAM_MIN) {
-    const d = Math.min(CAM_DIST, pick.usable);
-    camState.d += (d - camState.d) * (1 - Math.pow(0.002, dt));
-    const fx = Math.sin(pickYaw), fz = Math.cos(pickYaw);
-    const rx = fz, rz = -fx;
-    const side = 1.05 * (camState.d / CAM_DIST);
-    want = new THREE.Vector3(p.x - fx * camState.d + rx * side, CAM_HEIGHT + p.obj.position.y * 0.4, p.z - fz * camState.d + rz * side);
-  } else {
-    mode = 'overhead';
-    const oh = (hgt, back) => {
-      const w = new THREE.Vector3(p.x + Math.sin(p.yaw) * back, p.obj.position.y + hgt, p.z + Math.cos(p.yaw) * back);
-      const dv2 = new THREE.Vector3(w.x - head.x, w.y - head.y, w.z - head.z);
-      const dl2 = dv2.length();
-      dv2.multiplyScalar(1 / dl2);
-      let h2 = window.__collide ? window.__collide(head, dv2, dl2) : null;
-      for (let i = 0; i < boxes.length; i++) { const t = segAABB(head, dv2, dl2, boxes[i]); if (t !== null && (h2 === null || t < h2)) h2 = t; }
-      return { w, clear: h2 === null || h2 > dl2 - 0.4 };
-    };
-    const o1 = oh(4.7, 2.6), o2 = oh(6.3, 1.7);
-    want = o1.clear ? o1.w : o2.w;
-    if (!o1.clear && !o2.clear) {
-      mode = 'fixed';
-      want = new THREE.Vector3(p.x + Math.sin(p.yaw) * 3.5, p.obj.position.y + 2.9, p.z + Math.cos(p.yaw) * 3.5);
+  let want = null, wantYaw = camState.yaw;
+  for (let i = 0; i < offs.length && !want; i++) {
+    const y = camState.yaw + offs[i];
+    const full = spotFor(y, CAM_DIST);
+    if (!camBlocked(head, full, boxes, 0.30)) { want = full; wantYaw = y; break; }
+    /* shrink the boom along the same direction until it is clear and still >= CAM_MIN */
+    for (let d = CAM_DIST - 0.25; d >= CAM_MIN; d -= 0.25) {
+      const c = spotFor(y, d);
+      if (!camBlocked(head, c, boxes, 0.30) && c.distanceTo(head) >= CAM_MIN + 0.05 && c.distanceTo(feet) >= CAM_MIN + 0.05) { want = c; wantYaw = y; break; }
     }
   }
+  let mode = 'normal';
+  if (want) {
+    const d = Math.max(CAM_MIN, want.distanceTo(head));
+    camState.d += (Math.min(CAM_DIST, d) - camState.d) * (1 - Math.pow(0.002, dt));
+    want = spotFor(wantYaw, Math.max(CAM_MIN, camState.d));
+  } else {
+    mode = 'overhead';
+    want = null;
+  }
+
+  /* 2) candidates, in order of preference: chosen spot, 4.7 overhead, 6.3 overhead, 7.5 straight up.
+        EVERY one of them must pass the same gate (min distance + clear line) before it is applied. */
+  const oh = (hgt, back) => new THREE.Vector3(p.x + Math.sin(p.yaw) * back, p.obj.position.y + hgt, p.z + Math.cos(p.yaw) * back);
+  const cands = [];
+  if (want) cands.push({ v: want, m: 'normal' });
+  cands.push({ v: oh(4.7, 2.6), m: 'overhead' }, { v: oh(6.3, 1.7), m: 'overhead' }, { v: oh(7.5, 0.5), m: 'overhead' });
+
+  let chosen = null;
+  for (let i = 0; i < cands.length; i++) {
+    const c = camMinDist(cands[i].v, head, feet);
+    if (camBlocked(head, c, boxes, 0.30)) continue;
+    chosen = { v: c, m: cands[i].m };
+    break;
+  }
+  if (!chosen) {
+    /* nothing is clear: climb above the tallest thing in the hall and look straight down */
+    let top = 6.5;
+    for (let i = 0; i < boxes.length; i++) top = Math.max(top, boxes[i].max.y);
+    chosen = { v: camMinDist(new THREE.Vector3(p.x, top + 1.1, p.z + 0.3), head, feet), m: 'fixed' };
+  }
+  mode = chosen.m;
   camState.mode = mode;
+  const wantV = chosen.v;
 
   const sh = P.shake;
   const ox = sh > 0 ? (Math.random() - 0.5) * sh : 0;
   const oy = sh > 0 ? (Math.random() - 0.5) * sh : 0;
   P.shake = Math.max(0, sh - dt * 4);
-  want.x += ox; want.y += oy;
+  wantV.x += ox; wantV.y += oy;
   if (mode === 'normal') {
-    want.x = Math.max(-11.2, Math.min(11.2, want.x));
-    want.z = Math.max(-20.2, Math.min(18.6, want.z));
+    wantV.x = Math.max(-11.2, Math.min(11.2, wantV.x));
+    wantV.z = Math.max(-20.2, Math.min(18.6, wantV.z));
   }
-  /* final consistency check on the exact spot we are about to use */
-  if (mode === 'normal') {
-    const dvf = new THREE.Vector3(want.x - head.x, want.y - head.y, want.z - head.z);
-    const dlf = dvf.length();
-    dvf.multiplyScalar(1 / dlf);
-    let hf = window.__collide ? window.__collide(head, dvf, dlf) : null;
-    for (let i = 0; i < boxes.length; i++) { const t = segAABB(head, dvf, dlf, boxes[i]); if (t !== null && (hf === null || t < hf)) hf = t; }
-    if (hf !== null && hf < dlf - 0.25) {
-      mode = 'overhead';
-      camState.mode = 'overhead';
-      want = new THREE.Vector3(p.x + Math.sin(p.yaw) * 1.2, p.obj.position.y + 5.8, p.z + Math.cos(p.yaw) * 1.2);
-    }
-  }
-  camera.position.copy(want);
-  const look = mode === 'overhead'
-    ? new THREE.Vector3(p.x, 1.2, p.z)
-    : new THREE.Vector3(p.x, 1.7 + p.obj.position.y, p.z);
+  camera.position.copy(camMinDist(wantV, head, feet));
+  const look = mode === 'normal'
+    ? new THREE.Vector3(p.x, 1.7 + p.obj.position.y, p.z)
+    : new THREE.Vector3(p.x, 1.2, p.z);
   camera.lookAt(look);
   camera.updateMatrixWorld();
-  const hp = new THREE.Vector3(p.x, 1.45, p.z);
-  const ndc = hp.clone().project(camera);
-  if (Math.abs(ndc.x) > 0.92 || Math.abs(ndc.y) > 0.92) {
-    camera.position.set(p.x + Math.sin(p.yaw) * 3.5, p.obj.position.y + 2.9, p.z + Math.cos(p.yaw) * 3.5);
-    camera.lookAt(p.x, 1.6 + p.obj.position.y, p.z);
-    camState.mode = 'fixed';
-  }
 
   let near = 99;
   ENEMIES.forEach((e) => { if (e.alive) near = Math.min(near, Math.hypot(e.x - p.x, e.z - p.z)); });
