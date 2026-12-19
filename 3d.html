@@ -5340,12 +5340,12 @@ const MOON_TEX = (() => {
   return new THREE.CanvasTexture(c);
 })();
 const moonPool = new THREE.Mesh(new THREE.PlaneGeometry(11, 11),
-  new THREE.MeshBasicMaterial({ map: MOON_TEX, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+  new THREE.MeshBasicMaterial({ map: MOON_TEX, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
 moonPool.rotation.x = -Math.PI / 2;
 moonPool.position.set(0, 0.06, -3);
 moonPool.renderOrder = 1;
 scene.add(moonPool);
-const moonPoolLight = new THREE.PointLight(0x7fc0ff, 9, 11, 2);
+const moonPoolLight = new THREE.PointLight(0x7fc0ff, 4.5, 11, 2);
 moonPoolLight.position.set(0, 2.2, -3);
 scene.add(moonPoolLight);
 
@@ -5451,7 +5451,7 @@ function initPost() {
   if (!window.THREE.EffectComposer) return;
   composer = new THREE.EffectComposer(renderer);
   composer.addPass(new THREE.RenderPass(scene, camera));
-  bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.78, 0.6, 0.74);
+  bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.66, 0.55, 0.84);
   composer.addPass(bloomPass);
   gradePass = new THREE.ShaderPass(GradeShader);
   gradePass.renderToScreen = true;
@@ -7874,7 +7874,21 @@ function aliveEnemies() {
   return n;
 }
 
+/* the moonbeam pool used to blow the whole screen white when the camera walked through it:
+   fade the pool light and the bloom down as the player gets close */
+function updatePoolExposure() {
+  if (typeof P === 'undefined') return;
+  const d = Math.hypot(P.x, P.z + 3);
+  const near = Math.max(0, Math.min(1, 1 - (d - 2) / 6));
+  if (typeof moonPoolLight !== 'undefined' && moonPoolLight) moonPoolLight.intensity = 4.5 * (1 - 0.62 * near);
+  if (typeof moonPool !== 'undefined' && moonPool && moonPool.material) moonPool.material.opacity = 0.5 * (1 - 0.55 * near);
+  const weighing = (typeof WEIGH !== 'undefined' && WEIGH.on);
+  if (!weighing && typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.66 - 0.30 * near;
+  if (typeof renderer !== 'undefined' && renderer && !weighing) renderer.toneMappingExposure = 1.0 - 0.10 * near;
+}
+
 function updateGate(dt) {
+  if (typeof updatePoolExposure === 'function') updatePoolExposure();
   const g = window.GATE;
   if (!g) return;
   const k = 1 - Math.pow(0.001, dt);
