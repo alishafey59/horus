@@ -5308,8 +5308,8 @@ function carveGlyph(g, kind) {
 const hemi = new THREE.HemisphereLight(0x1b3048, 0x070503, 0.028);
 scene.add(hemi);
 
-const sun = new THREE.DirectionalLight(0xa8c6f0, 0.42);
-sun.position.set(9, 20, 12);
+const sun = new THREE.DirectionalLight(0xbcd4f5, 1.9);
+sun.position.set(17, 8.5, -11);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
 sun.shadow.camera.left = -22; sun.shadow.camera.right = 22;
@@ -5317,7 +5317,8 @@ sun.shadow.camera.top = 22; sun.shadow.camera.bottom = -22;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 70;
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.035;
-sun.shadow.radius = 4.0;
+sun.shadow.radius = 3.0;
+sun.shadow.blurSamples = 12;
 scene.add(sun, sun.target);
 
 /* warm fill that rides with the camera so the hero is never a silhouette */
@@ -5348,7 +5349,7 @@ scene.add(rim, rim.target);
 
 const TORCH_LIGHTS = [];
 function addTorchLight(x, y, z) {
-  const l = new THREE.PointLight(0xff8a3c, 9.5, 9.5, 2);
+  const l = new THREE.PointLight(0xff8a3c, 6.2, 9.0, 2);
   l.position.set(x, y, z);
   scene.add(l);
   TORCH_LIGHTS.push(l);
@@ -5356,9 +5357,9 @@ function addTorchLight(x, y, z) {
   if (TORCH_LIGHTS.length <= 2) {
     const sp = new THREE.SpotLight(0xff8a3c, 7.0, 11, 1.02, 0.55, 1.6);
     sp.position.set(x, y, z);
-    sp.target.position.set(x, 0, z);
+    sp.target.position.set(x * 1.7, 0, z + (z > 0 ? -3.2 : 3.2));
     sp.castShadow = true;
-    sp.shadow.mapSize.set(512, 512);
+    sp.shadow.mapSize.set(256, 256);
     sp.shadow.camera.near = 0.4; sp.shadow.camera.far = 12;
     sp.shadow.bias = -0.0015; sp.shadow.normalBias = 0.04; sp.shadow.radius = 3;
     scene.add(sp, sp.target);
@@ -5945,11 +5946,12 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
     shader.uniforms.uColOff = { value: opts.colOff || new THREE.Vector3(0, 0, 0) };
     shader.uniforms.uColTint = { value: opts.colTint || new THREE.Vector3(1, 1, 1) };
     shader.uniforms.uDirtAmt = { value: opts.dirtAmt === undefined ? 1.0 : opts.dirtAmt };
+    shader.uniforms.uFloor = { value: opts.floor ? 1.0 : 0.0 };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uTriMap;\nuniform sampler2D uTriNor;\nuniform float uTriScale;\nuniform float uNorStr;\nuniform float uDirt;\nuniform float uPaint;\nuniform vec3 uColOff;\nuniform vec3 uColTint;\nuniform float uDirtAmt;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uTriMap;\nuniform sampler2D uTriNor;\nuniform float uTriScale;\nuniform float uNorStr;\nuniform float uDirt;\nuniform float uPaint;\nuniform vec3 uColOff;\nuniform vec3 uColTint;\nuniform float uDirtAmt;\nuniform float uFloor;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace('#include <map_fragment>', [
         'vec3 tw = pow(abs(normalize(vWNrm)), vec3(4.0));',
         'tw /= (tw.x + tw.y + tw.z);',
@@ -5970,10 +5972,14 @@ function archMat(texKey, norKey, tileMeters, tint, rough, opts) {
         '  float edge = 1.0 - clamp(abs(mp * 2.0 - 1.0) * 2.2, 0.0, 1.0);',
         '  float gn = fract(sin(dot(floor(vWPos.xz * 26.0) + floor(vWPos.y * 26.0), vec2(41.3, 289.1))) * 43758.5453);',
         '  float gn2 = fract(sin(dot(floor(vWPos.xz * 7.0) + floor(vWPos.y * 7.0), vec2(9.7, 53.1))) * 24634.6345);',
-        '  float worn = mix(1.0, 0.42 + 0.58 * gn, edge * 0.85);',
-        '  worn *= mix(1.0, 0.55 + 0.45 * gn2, 0.35);',
+        '  float worn = mix(1.0, 0.34 + 0.62 * gn, edge * 0.9);',
+        '  worn *= mix(1.0, 0.48 + 0.52 * gn2, 0.45);',
         '  float mask = mp * 0.5 * worn;',
         '  diffuseColor.rgb = mix(diffuseColor.rgb, pig * (0.55 + 0.9 * triTex.rgb), mask);',
+        /* the pigment bleeds past its edge and thins out: a soft, uneven halo */
+        '  float bleed = smoothstep(0.30, 0.62, triTex.g) * (1.0 - mp);',
+        '  bleed *= 0.22 + 0.30 * gn2;',
+        '  diffuseColor.rgb = mix(diffuseColor.rgb, pig * 0.85, bleed);',
         '}',
         /* dirt and ambient occlusion rising from the floor */
         'if (uDirt > 0.5) {',
@@ -6000,7 +6006,7 @@ function initArchMats() {
   if (ARCH.wall) return;
   ARCH.wall = archMat('tex_arch_wall.jpg', 'tex_nor_wall.jpg', 1.2, 0xffffff, 0.88, { dirt: true, norStrength: 1.0 });
   ARCH.col = archMat('tex_arch_col.jpg', 'tex_nor_col.jpg', 1.2, 0xc9a189, 0.80, { dirt: true, norStrength: 1.0 });
-  ARCH.floor = archMat('tex_arch_floor.jpg', 'tex_nor_floor.jpg', 2.0, 0xb6b0a6, 0.70, { dirt: true, norStrength: 0.9 });
+  ARCH.floor = archMat('tex_arch_floor.jpg', 'tex_nor_floor.jpg', 2.0, 0x8b8377, 0.94, { dirt: true, norStrength: 0.9, floor: true });
   ARCH.dark = archMat('tex_arch_dark.jpg', null, 1.0, 0x9c9c9c, 0.58, { env: 1.2 });
   ARCH.ext = archMat('tex_arch_ext.jpg', null, 1.6, 0xd8d2c6, 0.88, { dirt: true });
   ARCH.relief = archMat('tex_arch_relief.jpg', 'tex_nor_relief.jpg', 1.8, 0xe8dcc2, 0.84, { paint: true, norStrength: 1.5 });
@@ -6037,12 +6043,50 @@ function buildEgyptHall() {
     for (let x = -2; x <= 2; x += 4) egyptPiece('way_tile', x, 0.01, z, 0);
   }
 
+  /* ---- sand drifts against the walls and rubble on the floor ---- */
+  (function floorWear() {
+    const sandMat = archMat('tex_sand_diff.jpg', 'tex_sand_nor.jpg', 1.6, 0xa08a63, 0.95, { norStrength: 0.8 });
+    const rubMat = archMat('tex_arch_wall.jpg', 'tex_nor_wall.jpg', 0.9, 0x9c948a, 0.92, { dirt: true });
+    const hr = (a, b) => { const t = Math.sin(a * 91.7 + b * 311.3) * 43758.5453; return t - Math.floor(t); };
+    for (let i = 0; i < 10; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const x = side * (8.2 + hr(i, 3.3) * 2.4);
+      const z = 13 - hr(i, 7.1) * 30;
+      const r = 0.7 + hr(i, 11.9) * 1.5;
+      const mound = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), sandMat);
+      mound.scale.set(1, 0.16 + hr(i, 5.5) * 0.14, 1);
+      mound.position.set(x, 0.02, z);
+      mound.rotation.y = hr(i, 2.2) * 6.28;
+      mound.receiveShadow = true; mound.castShadow = false;
+      scene.add(mound);
+    }
+    for (let i = 0; i < 12; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const x = side * (6.0 + hr(i, 21.3) * 4.6);
+      const z = 13 - hr(i, 33.7) * 30;
+      const w = 0.10 + hr(i, 4.4) * 0.34;
+      const h = 0.06 + hr(i, 8.8) * 0.20;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * (0.7 + hr(i, 6.6) * 0.9)), rubMat);
+      b.position.set(x, h * 0.45, z);
+      b.rotation.set(hr(i, 9.9) * 0.4, hr(i, 12.2) * 6.28, hr(i, 15.5) * 0.4);
+      b.castShadow = true; b.receiveShadow = true;
+      scene.add(b);
+    }
+  })();
+
   /* ---- hypostyle columns: every column gets its own UV offset, tint and dirt (deterministic, no rng) ---- */
   const hash2 = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
   const columnPiece = (x, z) => {
     const m = egyptPiece('column_run', x, 0, z, 0);
     if (!m || !ARCH.col) return m;
     const h1 = hash2(x, z), h2 = hash2(x + 17.3, z - 9.1), h3 = hash2(x - 5.7, z + 23.9);
+    const h4 = hash2(x + 3.1, z + 11.7), h5 = hash2(x - 13.7, z - 4.3);
+    /* 12-14 m shafts: the piece is ~6.6 m, so stretch it and widen it a touch */
+    const hgt = 1.86 + h4 * 0.26;
+    const wide = 1.03 + (h5 - 0.5) * 0.09;
+    m.scale.set(wide, hgt, wide);
+    m.rotation.y = (h1 - 0.5) * 0.4;
+    m.rotation.z = (h3 - 0.5) * 0.02;
     const b = 0.92 + h2 * 0.16;          /* brightness +/- 8% */
     const warm = (h1 - 0.5) * 0.10;      /* colour temperature +/- 5% */
     m.material = archMat('tex_arch_col.jpg', 'tex_nor_col.jpg', 1.2, 0xc9a189, 0.80, {
@@ -6203,7 +6247,22 @@ function loadSarcophagi() {
       root.position.x += x - c.x;
       root.position.z += z - c.z;
       root.position.y += -bb.min.y;
-      root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+      root.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        mats.forEach((mm) => {
+          if (!mm) return;
+          /* the scans ship with the light baked into the albedo: strip it and let the hall do the work */
+          if (mm.emissiveMap) { mm.emissiveMap = null; }
+          if (mm.emissive) mm.emissive.setHex(0x000000);
+          if (mm.map) { mm.map.encoding = THREE.sRGBEncoding; }
+          if (mm.color) mm.color.multiplyScalar(0.58);
+          mm.roughness = Math.max(0.72, mm.roughness === undefined ? 0.72 : mm.roughness);
+          mm.metalness = 0.0;
+          mm.needsUpdate = true;
+        });
+      });
       scene.add(root);
       root.updateMatrixWorld(true);
       const bb2 = new THREE.Box3().setFromObject(root);
