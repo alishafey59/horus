@@ -97,6 +97,10 @@ h1{font-size:clamp(34px,9vw,64px);line-height:1;color:#f6d68b;text-shadow:0 0 22
 #bossbar .track { height: 9px; border-radius: 5px; background: rgba(0,0,0,0.55); border: 1px solid rgba(226,178,90,0.55); overflow: hidden; }
 #bossbar .fill { height: 100%; width: 100%; background: linear-gradient(90deg, #8d2b22, #d4593a); transition: width 0.2s; }
 
+.cta.ghost { background: transparent; border: 1px solid rgba(226,178,90,0.55); color: #e8c98d; margin-top: 10px; padding: 8px 18px; font-size: 13px; }
+#credits { z-index: 40; }
+#credits .card { max-height: 86vh; overflow-y: auto; }
+#credits h2 { color: #f0d6a8; font-size: 20px; margin-bottom: 8px; }
 .btn.locked { opacity: 0.32; filter: grayscale(0.7); }
 
 /* film grain over the grade */
@@ -137,6 +141,25 @@ body.raging #grade { box-shadow: inset 0 0 160px rgba(190,40,20,0.55); }
 <div id="app"></div>
 <div id="grade"></div>
 
+<div id="credits" class="overlay">
+  <div class="card">
+    <h2>الاعتمادات</h2>
+    <p class="story" style="line-height:1.9;text-align:right">
+      <b>خامات النقوش الممسوحة:</b><br>
+      "Central Bark Shrine in Karnak" — Marsupium — CC BY 4.0 — Wikimedia Commons<br>
+      "Templo de Ramsés II, Abu Simbel" — Diego Delso — CC BY-SA 4.0 — Wikimedia Commons<br>
+      "Templo de Nefertari, Abu Simbel" — Diego Delso — CC BY-SA 4.0 — Wikimedia Commons<br>
+      "Wall decorations, Temple of Hatshepsut" — CC BY-SA 2.5 — Wikimedia Commons<br><br>
+      <b>حجر ونقوش:</b> Poly Haven — CC0<br>
+      <b>التابوت:</b> "Sarcophagus of Hunefer" — The Fitzwilliam Museum — CC BY 4.0 — Zenodo 10.5281/zenodo.10357582<br>
+      <b>كارتوناج أسي إيري خيت إس:</b> Archaeological Museum in Kraków — CC0<br>
+      <b>التماثيل:</b> scans from Wikimedia Commons (CC BY / CC BY-SA)<br>
+      <b>معبد إدفو (الهندسة):</b> Ancient Egypt kit by Polyfork — CC BY 4.0
+    </p>
+    <button id="creditsClose" class="cta">رجوع</button>
+  </div>
+</div>
+
 <div id="title" class="overlay show">
   <div class="card">
     <div class="eyebrow">نسخة 3D · اختبار الاتجاه</div>
@@ -146,6 +169,7 @@ body.raging #grade { box-shadow: inset 0 0 160px rgba(190,40,20,0.55); }
     <button id="startBtn" class="cta">ادخل الفناء</button>
     <div class="hint">حرّك بالعصا الشمال · اضرب بالأزرار اليمين</div>
     <div class="hint2">كمبيوتر: WASD · J ضربة · K قوية · مسافة تفادي</div>
+    <button id="creditsBtn" class="cta ghost">الاعتمادات</button>
   </div>
 </div>
 
@@ -5082,7 +5106,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.94;
+renderer.toneMappingExposure = 1.02;
 APP.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -5274,7 +5298,7 @@ function carveGlyph(g, kind) {
 /* =========================================================
    lighting
    ========================================================= */
-const hemi = new THREE.HemisphereLight(0x24405c, 0x0a0604, 0.09);
+const hemi = new THREE.HemisphereLight(0x24405c, 0x0a0604, 0.16);
 scene.add(hemi);
 
 const sun = new THREE.DirectionalLight(0xffb877, 0.75);
@@ -5311,7 +5335,7 @@ scene.add(rim, rim.target);
 
 const TORCH_LIGHTS = [];
 function addTorchLight(x, y, z) {
-  const l = new THREE.PointLight(0xff8a3c, 5.2, 12, 2);
+  const l = new THREE.PointLight(0xff8a3c, 4.6, 12, 2);
   l.position.set(x, y, z);
   scene.add(l);
   TORCH_LIGHTS.push(l);
@@ -6058,6 +6082,7 @@ function buildEgyptHall() {
 
   EGYPT.ready = true;
   loadStatues();
+  loadSarcophagi();
   if (window.__onHallReady) window.__onHallReady();
 }
 
@@ -6098,6 +6123,41 @@ function loadEgypt() {
 /* ---- real museum scans: 65k-tri photogrammetry, stone material ---- */
 const STATUE_MAT = new THREE.MeshStandardMaterial({ color: 0x6e6a63, roughness: 0.38, metalness: 0.06, envMapIntensity: 1.9 });
 
+function loadSarcophagi() {
+  const L = new THREE.GLTFLoader();
+  const put = (url, x, z, ry, target) => {
+    L.load((window.__SARC && window.__SARC[url]) || url, (g) => {
+      const root = g.scene;
+      root.updateMatrixWorld(true);
+      let bb = new THREE.Box3().setFromObject(root);
+      let s = new THREE.Vector3(); bb.getSize(s);
+      /* stand it up if it was authored lying flat */
+      if (s.y < s.x * 0.85 && s.y < s.z * 0.85) { root.rotation.x = -Math.PI / 2; root.updateMatrixWorld(true); bb = new THREE.Box3().setFromObject(root); bb.getSize(s); }
+      const k = (target || 2.2) / s.y;
+      root.scale.setScalar(k);
+      root.rotation.y = ry;
+      root.updateMatrixWorld(true);
+      bb = new THREE.Box3().setFromObject(root);
+      const c = bb.getCenter(new THREE.Vector3());
+      root.position.x += x - c.x;
+      root.position.z += z - c.z;
+      root.position.y += -bb.min.y;
+      root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+      scene.add(root);
+      root.updateMatrixWorld(true);
+      const bb2 = new THREE.Box3().setFromObject(root);
+      window.__BLOCKERS = window.__BLOCKERS || [];
+      window.__BLOCKERS.push({ m: root, bb: bb2 });
+      window.__COLLIDERS = window.__COLLIDERS || [];
+      window.__COLLIDERS.push(root);
+    }, undefined, () => {});
+  };
+  /* cartonnage: standing against the right wall, face turned to the main walkway */
+  put('aset_iri_khetes.glb', 5.5, -4.2, -Math.PI / 2, 1.95);
+  /* hunefer: box coffin in the left side aisle */
+  put('hunefer.glb', -5.2, -10.2, Math.PI / 2, 1.9);
+}
+
 function loadStatues() {
   if (window.__TEX && window.__TEX.stone_diff) {
     const t = new THREE.TextureLoader().load((window.__TEXF && window.__TEXF['tex_wall_diff.jpg']) || window.__TEX.stone_diff);
@@ -6106,7 +6166,7 @@ function loadStatues() {
     applyTriplanar(STATUE_MAT, t, 2.0);
   }
   const loader = new THREE.GLTFLoader();
-  loader.load('statues.glb', (gltf) => {
+  loader.load(window.__STATUES || 'statues.glb', (gltf) => {
     const names = []; gltf.scene.traverse((o) => { if (o.isMesh) names.push(o.name); });
     console.log('STATUES loaded: ' + names.join(','));
     const spots = [
@@ -7054,7 +7114,7 @@ function cameraUpdate(dt) {
     if (hf !== null && hf < dlf - 0.25) {
       mode = 'overhead';
       camState.mode = 'overhead';
-      want = new THREE.Vector3(p.x + Math.sin(p.yaw) * 1.4, p.obj.position.y + 6.9, p.z + Math.cos(p.yaw) * 1.4);
+      want = new THREE.Vector3(p.x + Math.sin(p.yaw) * 1.2, p.obj.position.y + 5.8, p.z + Math.cos(p.yaw) * 1.2);
     }
   }
   camera.position.copy(want);
@@ -7608,7 +7668,7 @@ function updateWeighing(dt) {
   }
   /* tame the bloom and the exposure in this hall: it was blowing out half the screen */
   if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.30;
-  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 0.80;
+  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 0.88;
   /* over-the-shoulder 45 deg: player in the lower third, scales beyond him */
   if (!window.__camLock && typeof P !== 'undefined') {
     const dx = 0 - P.x, dz = -6.5 - P.z;
@@ -8067,7 +8127,7 @@ function updatePoolExposure() {
   if (typeof moonPool !== 'undefined' && moonPool && moonPool.material) moonPool.material.opacity = 0.42 * (1 - 0.55 * near);
   const weighing = (typeof WEIGH !== 'undefined' && WEIGH.on);
   if (!weighing && typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.54 - 0.26 * near;
-  if (typeof renderer !== 'undefined' && renderer && !weighing) renderer.toneMappingExposure = 0.94 - 0.10 * near;
+  if (typeof renderer !== 'undefined' && renderer && !weighing) renderer.toneMappingExposure = 1.02 - 0.10 * near;
 }
 
 function updateGate(dt) {
@@ -8114,7 +8174,7 @@ window.__onWeighDone = function () {
   if (window.GATE) window.GATE.target = 1;
   if (typeof SFX3 !== 'undefined' && SFX3.hit) SFX3.hit(true);
   if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.78;
-  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 0.94;
+  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 1.02;
   GAME.state = 'free';
   setObjective('البوابة اتفتحت — امشي لبرّه', 'خلص');
 };
@@ -8154,7 +8214,7 @@ function resetFight() {
   }
   GAME.weighStarted = false;
   if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.78;
-  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 0.94;
+  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 1.02;
   startWave(Math.min(GAME.wave, WAVES.length - 1));
 }
 
@@ -8241,6 +8301,8 @@ function frame(ts) {
 
 /* ---------------- boot ---------------- */
 document.getElementById('startBtn').addEventListener('click', startGame);
+document.getElementById('creditsBtn').addEventListener('click', () => document.getElementById('credits').classList.add('show'));
+document.getElementById('creditsClose').addEventListener('click', () => document.getElementById('credits').classList.remove('show'));
 document.getElementById('retryBtn').addEventListener('click', resetFight);
 document.getElementById('againBtn').addEventListener('click', () => { GAME.wave = 0; GAME.deaths = 0; GAME.gateOpen = false; GAME.weighStarted = false; resetFight(); });
 resize();
