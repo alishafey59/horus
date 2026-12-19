@@ -6590,8 +6590,12 @@ function playerUpdate(dt) {
   p.comboT = Math.max(0, p.comboT - dt);
   if (p.comboT === 0) p.combo = 0;
 
-  const ix = IN.mx, iy = IN.my;
+  const ix = (IN.mx || IN.kx || 0), iy = (IN.my || IN.ky || 0);
   const mag = Math.min(1, Math.hypot(ix, iy));
+  /* the model follows the logic facing in EVERY state, not only when idle */
+  if (p.obj) p.obj.rotation.y = p.yaw;
+  /* input buffer: a tap during a swing is remembered, not dropped */
+  if (EDGE.atk) { if (!p.buf) p.buf = { kind: 'light', t: 0.15 }; EDGE.atk = false; }
 
   const camDir = new THREE.Vector3();
   camera.getWorldDirection(camDir);
@@ -6651,7 +6655,7 @@ function playerUpdate(dt) {
     SFX3.dodge();
     return;
   }
-  if (p.locked) { EDGE.atk = false; EDGE.heavy = false; p.buf = null; }
+  if (p.locked) { EDGE.heavy = false; }
   /* heavy is charge-based: hold 0.8s and let go for the shockwave */
   const hd = !!IN.heavy;
   if (hd) p.chargeT = Math.min(1.5, (p.chargeT || 0) + dt);
@@ -6669,7 +6673,7 @@ function playerUpdate(dt) {
     hbtn.classList.toggle('ready', (p.chargeT || 0) >= 0.8 && (p.chargeCd || 0) <= 0);
     hbtn.classList.toggle('cooling', (p.chargeCd || 0) > 0);
   }
-  if (EDGE.atk) { p.buf = { kind: 'light', t: 0.15 }; EDGE.atk = false; }
+  if (EDGE.atk) { if (!p.buf) p.buf = { kind: 'light', t: 0.15 }; EDGE.atk = false; }
   if (p.buf) {
     p.buf.t -= dt;
     if (p.buf.t <= 0) p.buf = null;
@@ -7377,19 +7381,23 @@ function updateWeighing(dt) {
     WEIGH.nameMesh.material.opacity = Math.min(1, WEIGH.nameMesh.material.opacity + dt * 0.6);
     WEIGH.nameMesh.lookAt(camera.position.x, WEIGH.nameMesh.position.y, camera.position.z);
   }
-  /* tame the bloom in this hall: it was blowing out half the screen */
+  /* tame the bloom and the exposure in this hall: it was blowing out half the screen */
   if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.30;
-  /* over-the-shoulder 45 deg: the player AND the scales stay in frame */
+  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 0.80;
+  /* over-the-shoulder 45 deg: player in the lower third, scales beyond him */
   if (!window.__camLock && typeof P !== 'undefined') {
-    const hx = 0, hz = -6.5;
-    const mx = P.x * 0.45 + hx * 0.55;
-    const mz = P.z * 0.45 + hz * 0.55;
-    const sway = Math.sin(WEIGH.orbit) * 0.55;
+    const dx = 0 - P.x, dz = -6.5 - P.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    const fx = dx / dl, fz = dz / dl;          /* player -> scales */
+    const rx = -fz, rz = fx;                    /* right vector */
+    const sway = Math.sin(WEIGH.orbit) * 0.30;
+    /* narrow screens need a smaller sideways offset or the player leaves the frame */
+    const lat = (camera.aspect < 1 ? 0.55 : 1.55) + sway;
     window.__camOverride = {
-      x: P.x + 1.9 + sway,
-      y: 3.2,
-      z: P.z + 3.8,
-      lx: mx, ly: 1.9, lz: mz
+      x: P.x - fx * 3.7 + rx * lat,
+      y: 3.0,
+      z: P.z - fz * 3.7 + rz * lat,
+      lx: P.x + fx * 5.5, ly: 2.05, lz: P.z + fz * 5.5
     };
   }
 }
@@ -7666,7 +7674,7 @@ function updateTorch(dt) {
   if (TORCH.lit) {
     TORCH.fuel -= dt;
     const k = Math.max(0, TORCH.fuel / TORCH.max);
-    const weighDim = (typeof WEIGH !== 'undefined' && WEIGH.on) ? 0.45 : 1.0;
+    const weighDim = (typeof WEIGH !== 'undefined' && WEIGH.on) ? 0.30 : 1.0;
     if (TORCH.light) TORCH.light.intensity = (3.5 + k * 5 + Math.sin(performance.now() * 0.012) * 0.6) * weighDim;
     if (TORCH.flame) {
       TORCH.flame.scale.setScalar(0.85 + Math.sin(performance.now() * 0.02) * 0.12);
@@ -7717,13 +7725,14 @@ window.addEventListener('keyup', (e) => {
   if (k === 'k') IN.heavy = false;
   if (k === ' ' || k === 'shift') IN.dodge = false;
 });
+window.addEventListener('blur', () => { Object.keys(IN.keys).forEach((k) => { IN.keys[k] = false; }); IN.atk = IN.heavy = IN.dodge = false; });
 function readKeys() {
   let x = 0, y = 0;
   if (IN.keys['a'] || IN.keys['arrowleft']) x -= 1;
   if (IN.keys['d'] || IN.keys['arrowright']) x += 1;
   if (IN.keys['w'] || IN.keys['arrowup']) y += 1;
   if (IN.keys['s'] || IN.keys['arrowdown']) y -= 1;
-  if (x || y) { const l = Math.hypot(x, y); IN.mx = x / l; IN.my = y / l; }
+  if (x || y) { const l = Math.hypot(x, y); IN.kx = x / l; IN.ky = y / l; } else { IN.kx = 0; IN.ky = 0; }
 }
 
 /* ---------------- touch joystick ---------------- */
@@ -7733,8 +7742,9 @@ const stickKnob = document.getElementById('stickknob');
 let stickId = null, stickOx = 0, stickOy = 0;
 const STICK_R = 58;
 stickZone.addEventListener('pointerdown', (e) => {
-  if (!RUNNING) return;
+  if (!RUNNING || stickId !== null) return;
   stickId = e.pointerId;
+  IN.stick = true;
   const r = stickZone.getBoundingClientRect();
   stickOx = e.clientX; stickOy = e.clientY;
   stickBase.style.left = (e.clientX - r.left) + 'px';
@@ -7754,7 +7764,7 @@ stickZone.addEventListener('pointermove', (e) => {
 });
 function stickEnd(e) {
   if (e.pointerId !== stickId) return;
-  stickId = null; IN.mx = 0; IN.my = 0;
+  stickId = null; IN.stick = false; IN.mx = 0; IN.my = 0;
   stickKnob.style.transform = 'translate(-50%,-50%)';
   stickBase.classList.remove('on');
   stickBase.style.left = '70px'; stickBase.style.bottom = '64px';
@@ -7851,6 +7861,8 @@ function doWin() {
 
 window.__onWeighDone = function () {
   GAME.gateOpen = true;
+  if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.78;
+  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 1.0;
   GAME.state = 'free';
   setObjective('البوابة اتفتحت — امشي لبرّه', 'خلص');
 };
@@ -7877,8 +7889,18 @@ function resetFight() {
   document.getElementById('win').classList.remove('show');
   GAME.state = 'play';
   GAME.waveT = 0;
-  if (typeof WEIGH !== 'undefined') { WEIGH.on = false; }
+  if (typeof WEIGH !== 'undefined') {
+    WEIGH.on = false;
+    WEIGH.done = false;
+    if (WEIGH.scale && WEIGH.scale.parent) WEIGH.scale.parent.remove(WEIGH.scale);
+    WEIGH.scale = null;
+    if (WEIGH.nameMesh && WEIGH.nameMesh.parent) WEIGH.nameMesh.parent.remove(WEIGH.nameMesh);
+    WEIGH.nameMesh = null;
+    WEIGH.pebbles = [];
+  }
+  GAME.weighStarted = false;
   if (typeof bloomPass !== 'undefined' && bloomPass) bloomPass.strength = 0.78;
+  if (typeof renderer !== 'undefined' && renderer) renderer.toneMappingExposure = 1.0;
   startWave(Math.min(GAME.wave, WAVES.length - 1));
 }
 
@@ -7966,7 +7988,7 @@ function frame(ts) {
 /* ---------------- boot ---------------- */
 document.getElementById('startBtn').addEventListener('click', startGame);
 document.getElementById('retryBtn').addEventListener('click', resetFight);
-document.getElementById('againBtn').addEventListener('click', () => { GAME.wave = 0; GAME.deaths = 0; GAME.gateOpen = false; resetFight(); });
+document.getElementById('againBtn').addEventListener('click', () => { GAME.wave = 0; GAME.deaths = 0; GAME.gateOpen = false; GAME.weighStarted = false; resetFight(); });
 resize();
 initPost();
 initPlayer();
