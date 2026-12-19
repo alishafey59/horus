@@ -7141,6 +7141,16 @@ function cameraUpdate(dt) {
     wantV.z = Math.max(-20.2, Math.min(18.6, wantV.z));
   }
   camera.position.copy(camMinDist(wantV, head, feet));
+  /* last line of defence: never leave the camera inside a blocker, whatever branch produced it */
+  for (let i = 0; i < boxes.length; i++) {
+    if (boxes[i].containsPoint(camera.position)) {
+      let top = 6.5;
+      for (let j = 0; j < boxes.length; j++) top = Math.max(top, boxes[j].max.y);
+      camera.position.copy(camMinDist(new THREE.Vector3(p.x, top + 1.1, p.z + 0.3), head, feet));
+      mode = 'fixed'; camState.mode = 'fixed';
+      break;
+    }
+  }
   const look = mode === 'normal'
     ? new THREE.Vector3(p.x, 1.7 + p.obj.position.y, p.z)
     : new THREE.Vector3(p.x, 1.2, p.z);
