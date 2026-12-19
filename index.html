@@ -221,6 +221,8 @@ function angDiff(a, b) { let d = (a - b + Math.PI * 3) % (Math.PI * 2) - Math.PI
 const norm = (x, y) => { const l = Math.hypot(x, y) || 1; return { x: x / l, y: y / l }; };
 
 /* ---------------- global game state ---------------- */
+let QUALITY = 2; // 2 = full effects, 1 = no darkness pass, 0 = flat
+
 const G = {
   state: 'title',      // title | play | bossintro | dead | win
   t: 0,                 // real elapsed
@@ -243,7 +245,7 @@ const G = {
 
 /* ---------------- canvas ---------------- */
 function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  DPR = Math.min(window.devicePixelRatio || 1, 1.25);
   W = window.innerWidth; H = window.innerHeight;
   cv.width = Math.max(1, Math.round(W * DPR));
   cv.height = Math.max(1, Math.round(H * DPR));
@@ -502,7 +504,7 @@ function updateFx(dt) {
    =========================================================== */
 'use strict';
 
-let BG = null;
+let BG = null, BG_FAR = null, BG_GROUND = null;
 
 function buildBackground() {
   const c = document.createElement('canvas');
@@ -720,7 +722,26 @@ function buildBackground() {
   vg.addColorStop(1, 'rgba(24,12,3,0.5)');
   g.fillStyle = vg; g.fillRect(0, 0, ARENA.w, ARENA.h);
 
+  // baked colour grade: deeper, warmer, more contrast
+  const dk = g.createLinearGradient(0, 0, 0, ARENA.h);
+  dk.addColorStop(0, 'rgba(18,9,3,0.5)');
+  dk.addColorStop(0.45, 'rgba(26,12,3,0.26)');
+  dk.addColorStop(1, 'rgba(14,7,2,0.52)');
+  g.fillStyle = dk; g.fillRect(0, 0, ARENA.w, ARENA.h);
+  g.fillStyle = 'rgba(40,110,130,0.10)'; g.fillRect(0, 0, ARENA.w, 168);
+  g.fillStyle = 'rgba(255,140,50,0.08)'; g.fillRect(0, 168, ARENA.w, ARENA.h - 168);
+  const wv = g.createRadialGradient(ARENA.w / 2, 60, 60, ARENA.w / 2, 60, 520);
+  wv.addColorStop(0, 'rgba(255,200,120,0.10)');
+  wv.addColorStop(1, 'rgba(0,0,0,0.35)');
+  g.fillStyle = wv; g.fillRect(0, 0, ARENA.w, 200);
+
   BG = c;
+  BG_FAR = document.createElement('canvas');
+  BG_FAR.width = ARENA.w; BG_FAR.height = 214;
+  BG_FAR.getContext('2d').drawImage(c, 0, 0);
+  BG_GROUND = document.createElement('canvas');
+  BG_GROUND.width = ARENA.w; BG_GROUND.height = ARENA.h - 198;
+  BG_GROUND.getContext('2d').drawImage(c, 0, -198);
 }
 
 /* gate leaves, opened by progress 0..1 */
@@ -1317,6 +1338,352 @@ function drawBoss(g, b) {
     g.globalAlpha = Math.min(0.3, b.flash * 1.6);
     g.fillStyle = '#ffe9c0'; ell(g, b.x, b.y - 80 * s, 44 * s, 76 * s); g.fill(); g.restore();
   }
+}
+
+</script>
+<script>
+/* ===========================================================
+   ظل حورس — light: mid parallax layer, dynamic light, dust, grade
+   =========================================================== */
+'use strict';
+
+let MID = null;
+let darkCv = null, darkCtx = null;
+const TORCHES = [];
+const DUST = [];
+
+/* ---------- mid parallax layer (columns, statues, banners) ---------- */
+function buildMidLayer() {
+  const c = document.createElement('canvas');
+  c.width = ARENA.w; c.height = ARENA.h;
+  const g = c.getContext('2d');
+  const R = mulberry(4242);
+
+  function bigColumn(x, w, broken) {
+    const top = -20;
+    const grad = g.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+    grad.addColorStop(0, '#2a1a0c');
+    grad.addColorStop(0.25, '#6b4522');
+    grad.addColorStop(0.55, '#8d5f30');
+    grad.addColorStop(0.85, '#3a2410');
+    grad.addColorStop(1, '#1c1108');
+    g.fillStyle = grad;
+    if (broken) {
+      poly(g, [[x - w / 2, 205], [x - w / 2, top + 90], [x - w * 0.1, top + 40], [x + w * 0.18, top + 96], [x + w / 2, top + 60], [x + w / 2, 205]]);
+      g.fill();
+    } else {
+      g.fillRect(x - w / 2, top, w, 225);
+      g.fillStyle = '#c79a58';
+      rr(g, x - w / 2 - 12, top + 74, w + 24, 26, 4); g.fill();
+      g.fillStyle = 'rgba(30,18,8,0.55)';
+      for (let i = -3; i <= 3; i++) g.fillRect(x + i * (w / 7) - 2, top + 78, 4, 20);
+    }
+    // carved bands + glyph column
+    g.strokeStyle = 'rgba(20,12,4,0.45)'; g.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      const yy = top + 120 + i * 26;
+      g.beginPath(); g.moveTo(x - w / 2 + 4, yy); g.lineTo(x + w / 2 - 4, yy); g.stroke();
+    }
+    for (let i = 0; i < 3; i++) glyph(g, x, top + 140 + i * 22, 0.5, (i + 2) % 7, 'rgba(226,190,120,0.28)');
+    // base
+    g.fillStyle = '#5a3a18';
+    rr(g, x - w / 2 - 8, 196, w + 16, 18, 3); g.fill();
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.beginPath(); g.ellipse(x + 20, 212, w * 1.1, 16, 0, 0, 7); g.fill();
+  }
+
+  const farCtx = BG_FAR ? BG_FAR.getContext('2d') : g;
+  function banner(x, y, w, h) {
+    const g = farCtx;
+    const bg = g.createLinearGradient(x, y, x, y + h);
+    bg.addColorStop(0, '#5e1512'); bg.addColorStop(1, '#2a0806');
+    g.fillStyle = bg;
+    poly(g, [[x - w / 2, y], [x + w / 2, y], [x + w / 2, y + h - 18], [x, y + h], [x - w / 2, y + h - 18]]);
+    g.fill();
+    g.strokeStyle = 'rgba(232,184,75,0.5)'; g.lineWidth = 2; g.stroke();
+    g.fillStyle = 'rgba(232,184,75,0.55)';
+    ell(g, x, y + h * 0.42, w * 0.16, w * 0.16); g.fill();
+    g.fillStyle = 'rgba(20,6,4,0.9)';
+    ell(g, x, y + h * 0.42, w * 0.08, w * 0.08); g.fill();
+    g.strokeStyle = 'rgba(232,184,75,0.35)'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x, y + h * 0.55); g.lineTo(x, y + h * 0.78); g.stroke();
+  }
+
+  function statue(x, s) {
+    g.save(); g.translate(x, 200); g.scale(s, s);
+    g.fillStyle = 'rgba(0,0,0,0.3)'; ell(g, 8, 2, 34, 10); g.fill();
+    g.fillStyle = '#6d4c26'; rr(g, -26, -26, 52, 26, 3); g.fill();
+    g.fillStyle = '#8f6a38'; rr(g, -23, -24, 46, 6, 2); g.fill();
+    const bgr = g.createLinearGradient(-18, -120, 18, -26);
+    bgr.addColorStop(0, '#241708'); bgr.addColorStop(1, '#0d0803');
+    g.fillStyle = bgr; rr(g, -18, -120, 36, 96, 8); g.fill();
+    g.fillStyle = '#b98c34';
+    g.beginPath(); g.ellipse(0, -112, 17, 7, 0, 0, Math.PI); g.fill();
+    g.fillStyle = '#241708';
+    poly(g, [[-10, -124], [-5, -152], [-1, -123]]); g.fill();
+    poly(g, [[10, -124], [5, -152], [1, -123]]); g.fill();
+    ell(g, 0, -128, 10, 9); g.fill();
+    poly(g, [[-4, -124], [4, -124], [2, -112], [-2, -112]]); g.fill();
+    g.fillStyle = 'rgba(255,190,90,0.75)';
+    ell(g, -4, -130, 2, 1.6); g.fill(); ell(g, 4, -130, 2, 1.6); g.fill();
+    g.restore();
+  }
+
+  function sconce(x, y) {
+    const g = farCtx;
+    g.fillStyle = '#3a2410'; rr(g, x - 5, y, 10, 26, 2); g.fill();
+    g.fillStyle = '#8a5f2c'; rr(g, x - 15, y - 8, 30, 12, 4); g.fill();
+    g.strokeStyle = 'rgba(232,184,75,0.6)'; g.lineWidth = 1.5; g.stroke();
+    TORCHES.push({ x, y: y - 16, par: 0.18 });
+  }
+
+  bigColumn(620, 78, false);
+  bigColumn(ARENA.w - 620, 78, true);
+  statue(430, 1.15);
+  statue(ARENA.w - 430, 1.15);
+  banner(760, 24, 74, 150);
+  banner(ARENA.w - 760, 24, 74, 150);
+  sconce(520, 150);
+  sconce(ARENA.w - 520, 150);
+  sconce(880, 152);
+  sconce(ARENA.w - 880, 152);
+  // wall sconces near the gate
+  sconce(ARENA.w / 2 - 190, 150);
+  sconce(ARENA.w / 2 + 190, 150);
+
+  // ground haze band (depth)
+  const hz = g.createLinearGradient(0, 180, 0, 300);
+  hz.addColorStop(0, 'rgba(20,10,3,0.45)');
+  hz.addColorStop(1, 'rgba(20,10,3,0)');
+  g.fillStyle = hz; g.fillRect(0, 180, ARENA.w, 120);
+
+  MID = c;
+  for (let i = 0; i < 70; i++) {
+    DUST.push({ x: Math.random() * 1200, y: Math.random() * 560, z: 0.3 + Math.random() * 0.9, r: 0.6 + Math.random() * 1.8, ph: Math.random() * 6.28 });
+  }
+}
+
+/* ---------- dust ---------- */
+function drawDust(g, cam, dt) {
+  const vw = G.cam.vw, vh = G.cam.vh;
+  for (const d of DUST) {
+    d.x += (8 + d.z * 10) * dt;
+    d.y += Math.sin(G.t * 0.6 + d.ph) * 6 * dt;
+    if (d.x > vw + 40) d.x = -40;
+    const px = d.x + (cam.x * 0.15) % 400 - cam.x * 0.15;
+    g.globalAlpha = 0.10 + d.z * 0.22;
+    g.fillStyle = d.z > 0.8 ? 'rgba(255,225,170,0.9)' : 'rgba(220,190,140,0.7)';
+    g.beginPath(); g.arc(px, d.y + Math.sin(G.t * 0.4 + d.ph) * 8, d.r * d.z, 0, 7); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+/* ---------- pre-rendered static overlays ---------- */
+let GRADE = null, RAY = null, gradeW = 0, gradeH = 0;
+
+function buildGrade() {
+  const w = Math.max(2, Math.round(W)), h = Math.max(2, Math.round(H));
+  if (!GRADE) GRADE = document.createElement('canvas');
+  GRADE.width = w; GRADE.height = h;
+  const g = GRADE.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  const pw = Math.min(70, w * 0.09);
+  const pgr = g.createLinearGradient(0, 0, pw, 0);
+  pgr.addColorStop(0, 'rgba(6,3,1,0.96)');
+  pgr.addColorStop(0.7, 'rgba(14,8,3,0.85)');
+  pgr.addColorStop(1, 'rgba(30,16,6,0)');
+  g.fillStyle = pgr; g.fillRect(0, 0, pw, h);
+  g.save(); g.translate(w, 0); g.scale(-1, 1);
+  g.fillStyle = pgr; g.fillRect(0, 0, pw, h); g.restore();
+  const top = g.createLinearGradient(0, 0, 0, h * 0.5);
+  top.addColorStop(0, 'rgba(10,18,32,0.34)');
+  top.addColorStop(1, 'rgba(10,18,32,0)');
+  g.fillStyle = top; g.fillRect(0, 0, w, h * 0.5);
+  const bot = g.createLinearGradient(0, h * 0.45, 0, h);
+  bot.addColorStop(0, 'rgba(70,30,6,0)');
+  bot.addColorStop(1, 'rgba(70,30,6,0.3)');
+  g.fillStyle = bot; g.fillRect(0, h * 0.45, w, h * 0.55);
+  const vg = g.createRadialGradient(w / 2, h * 0.52, Math.min(w, h) * 0.32, w / 2, h * 0.52, Math.max(w, h) * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(4,2,0,0.62)');
+  g.fillStyle = vg; g.fillRect(0, 0, w, h);
+  gradeW = w; gradeH = h;
+
+  const rw = 520, rh = Math.ceil(ARENA.h);
+  if (!RAY) RAY = document.createElement('canvas');
+  RAY.width = rw; RAY.height = rh;
+  const rg2 = RAY.getContext('2d');
+  rg2.clearRect(0, 0, rw, rh);
+  const rg = rg2.createLinearGradient(0, 0, 0, rh);
+  rg.addColorStop(0, 'rgba(255,235,190,0.22)');
+  rg.addColorStop(0.55, 'rgba(255,215,150,0.10)');
+  rg.addColorStop(1, 'rgba(255,200,120,0)');
+  rg2.fillStyle = rg;
+  poly(rg2, [[rw / 2 - 70, -10], [rw / 2 + 70, -10], [rw / 2 + 230, rh], [rw / 2 - 230, rh]]);
+  rg2.fill();
+}
+
+/* glows-only fallback when the device can't afford the full light pass */
+function drawGlowsOnly(g, cam) {
+  const z = SCALE * cam.zoom;
+  const cc0 = Math.max(0, (ARENA.w - cam.vw) / 2);
+  g.save();
+  g.scale(z, z);
+  g.translate(-(cam.x - cc0) * 0.18 + G.shakeX * 0.3, -cam.y + G.shakeY * 0.3);
+  g.globalCompositeOperation = 'lighter';
+  TORCHES.forEach((tt) => {
+    if (tt.x < cam.x - 200 || tt.x > cam.x + cam.vw + 200) return;
+    const R = 110;
+    const grd = g.createRadialGradient(tt.x, tt.y, 2, tt.x, tt.y, R);
+    grd.addColorStop(0, 'rgba(255,214,140,0.34)');
+    grd.addColorStop(1, 'rgba(255,120,20,0)');
+    g.fillStyle = grd; g.beginPath(); g.arc(tt.x, tt.y, R, 0, 7); g.fill();
+  });
+  g.restore();
+  g.save();
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (!GRADE || gradeW !== Math.round(W) || gradeH !== Math.round(H)) buildGrade();
+  g.drawImage(GRADE, 0, 0, W, H);
+  g.restore();
+}
+
+/* ---------- dynamic lighting ---------- */
+function ensureDark() {
+  const w = Math.max(2, Math.round(W / 2)), h = Math.max(2, Math.round(H / 2));
+  if (!darkCv) { darkCv = document.createElement('canvas'); darkCtx = darkCv.getContext('2d'); }
+  if (darkCv.width !== w || darkCv.height !== h) { darkCv.width = w; darkCv.height = h; }
+}
+
+function torchScreen(t, cam) {
+  return {
+    x: (t.x - cam.x) * SCALE * cam.zoom,
+    y: (t.y - cam.y) * SCALE * cam.zoom
+  };
+}
+
+function drawLighting(g, cam) {
+  const z = SCALE * cam.zoom;
+  const t = G.t;
+  const cc0 = Math.max(0, (ARENA.w - cam.vw) / 2);
+
+  // ---- darkness with light holes
+  if (QUALITY < 1) { drawGlowsOnly(g, cam); return; }
+  ensureDark();
+  const dc = darkCtx;
+  const s = 0.5; // dark canvas scale
+  dc.setTransform(1, 0, 0, 1, 0, 0);
+  dc.clearRect(0, 0, darkCv.width, darkCv.height);
+  const night = dc.createLinearGradient(0, 0, 0, darkCv.height);
+  night.addColorStop(0, 'rgba(6,3,1,0.72)');
+  night.addColorStop(0.55, 'rgba(8,4,1,0.5)');
+  night.addColorStop(1, 'rgba(6,3,1,0.62)');
+  dc.fillStyle = night;
+  dc.fillRect(0, 0, darkCv.width, darkCv.height);
+  dc.globalCompositeOperation = 'destination-out';
+
+  const lights = [];
+  TORCHES.forEach((tt) => {
+    const p = torchScreen(tt, cam);
+    if (p.x < -160 || p.x > W + 160) return;
+    const fl = 0.86 + Math.sin(t * 9 + tt.x) * 0.06 + Math.sin(t * 23 + tt.y) * 0.04;
+    lights.push({ x: p.x, y: p.y, r: 165 * fl * z, warm: 1 });
+  });
+  // player carries a light
+  const p = G.player;
+  if (p) {
+    const pp = { x: (p.x - cam.x) * z, y: (p.y - cam.y) * z - 30 * z };
+    lights.push({ x: pp.x, y: pp.y, r: 130 * z, warm: 0 });
+  }
+  if (G.boss && G.boss.alive) {
+    const bp = { x: (G.boss.x - cam.x) * z, y: (G.boss.y - cam.y) * z - 70 * z };
+    lights.push({ x: bp.x, y: bp.y, r: 190 * z, warm: 2 });
+  }
+  lights.forEach((L) => {
+    const grd = dc.createRadialGradient(L.x * s, L.y * s, 0, L.x * s, L.y * s, Math.max(4, L.r * s));
+    grd.addColorStop(0, 'rgba(0,0,0,1)');
+    grd.addColorStop(0.45, 'rgba(0,0,0,0.75)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    dc.fillStyle = grd;
+    dc.beginPath(); dc.arc(L.x * s, L.y * s, Math.max(4, L.r * s), 0, 7); dc.fill();
+  });
+  dc.globalCompositeOperation = 'source-over';
+  g.save();
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.globalAlpha = 0.92;
+  g.drawImage(darkCv, 0, 0, W, H);
+  g.restore();
+
+  // ---- additive warm glows + god ray (world space)
+  g.save();
+  g.scale(z, z);
+  g.translate(-(cam.x - cc0) * 0.18 + G.shakeX * 0.3, -cam.y + G.shakeY * 0.3);
+  g.globalCompositeOperation = 'lighter';
+
+  TORCHES.forEach((tt) => {
+    if (tt.x < cam.x - 200 || tt.x > cam.x + cam.vw + 200) return;
+    const fl = 0.85 + Math.sin(t * 9 + tt.x) * 0.1 + Math.sin(t * 21 + tt.y) * 0.06;
+    const R = 120 * fl;
+    const grd = g.createRadialGradient(tt.x, tt.y, 2, tt.x, tt.y, R);
+    grd.addColorStop(0, 'rgba(255,214,140,0.42)');
+    grd.addColorStop(0.35, 'rgba(255,150,50,0.18)');
+    grd.addColorStop(1, 'rgba(255,120,20,0)');
+    g.fillStyle = grd;
+    g.beginPath(); g.arc(tt.x, tt.y, R, 0, 7); g.fill();
+    // flame
+    const fh = 16 * fl;
+    const fg = g.createLinearGradient(tt.x, tt.y - fh, tt.x, tt.y + 6);
+    fg.addColorStop(0, 'rgba(255,250,210,0.95)');
+    fg.addColorStop(0.5, 'rgba(255,170,50,0.85)');
+    fg.addColorStop(1, 'rgba(255,90,10,0)');
+    g.fillStyle = fg;
+    g.beginPath();
+    g.moveTo(tt.x - 6, tt.y + 4);
+    g.quadraticCurveTo(tt.x - 3 + Math.sin(t * 7 + tt.x) * 2, tt.y - fh * 0.6, tt.x, tt.y - fh);
+    g.quadraticCurveTo(tt.x + 3 + Math.cos(t * 6 + tt.y) * 2, tt.y - fh * 0.5, tt.x + 6, tt.y + 4);
+    g.closePath(); g.fill();
+  });
+
+  g.restore();
+  g.save();
+  g.scale(z, z);
+  g.translate(-cam.x + G.shakeX, -cam.y + G.shakeY);
+  g.globalCompositeOperation = 'lighter';
+  // god ray (pre-rendered)
+  const gx = ARENA.w / 2;
+  if (RAY && QUALITY >= 2) {
+    g.globalAlpha = 0.85 + Math.sin(t * 0.7) * 0.15;
+    g.drawImage(RAY, gx - (cam.x - cc0) * 0.18 - RAY.width / 2, 0);
+    g.globalAlpha = 1;
+  }
+  // dust in the ray
+  for (let i = 0; i < 26; i++) {
+    const k = ((t * 12 + i * 37) % 100) / 100;
+    const yy = k * ARENA.h;
+    const spread = 70 + k * 160;
+    const xx = gx + Math.sin(i * 12.9 + t * 0.6) * spread;
+    g.fillStyle = `rgba(255,235,190,${0.10 * (1 - k)})`;
+    g.beginPath(); g.arc(xx, yy, 1.4, 0, 7); g.fill();
+  }
+
+  // boss ember aura
+  if (G.boss && G.boss.alive) {
+    const b = G.boss;
+    const eg = g.createRadialGradient(b.x, b.y - 60, 10, b.x, b.y - 60, 150);
+    const col = b.phase === 3 ? '255,60,30' : b.phase === 2 ? '255,110,40' : '200,60,30';
+    eg.addColorStop(0, `rgba(${col},0.16)`);
+    eg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = eg;
+    g.beginPath(); g.arc(b.x, b.y - 60, 150, 0, 7); g.fill();
+  }
+  g.restore();
+
+  // ---- static grade + framing (pre-rendered)
+  if (QUALITY < 2) return;
+  g.save();
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (!GRADE || gradeW !== Math.round(W) || gradeH !== Math.round(H)) buildGrade();
+  g.drawImage(GRADE, 0, 0, W, H);
+  g.restore();
 }
 
 </script>
@@ -2047,16 +2414,37 @@ function update(dt) {
 function render() {
   const cam = G.cam;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = '#b7823c';
+  ctx.fillStyle = '#0b0704';
   ctx.fillRect(0, 0, W, H);
   const z = SCALE * (cam.zoom || 1);
+
+  // far parallax: temple wall + gate (centred on the arena, drifts slightly)
+  const cc = Math.max(0, (ARENA.w - cam.vw) / 2);
+  ctx.save();
+  ctx.scale(z, z);
+  ctx.translate(-(cam.x - cc) * 0.18 + G.shakeX * 0.3, -cam.y + G.shakeY * 0.3);
+  if (BG_FAR) ctx.drawImage(BG_FAR, 0, 0);
+  drawGate(ctx, gateOpen);
+  ctx.restore();
+
+  // ground layer (full parallax)
   ctx.save();
   ctx.scale(z, z);
   ctx.translate(-cam.x + G.shakeX, -cam.y + G.shakeY);
+  if (BG_GROUND) ctx.drawImage(BG_GROUND, 0, 198);
+  ctx.restore();
 
-  // background
-  if (BG) ctx.drawImage(BG, 0, 0);
-  drawGate(ctx, gateOpen);
+  // mid parallax: columns, statues, banners, sconces
+  ctx.save();
+  ctx.scale(z, z);
+  ctx.translate(-(cam.x - cc) * 0.45 + G.shakeX * 0.7, -cam.y + G.shakeY * 0.7);
+  if (MID) ctx.drawImage(MID, 0, 0);
+  ctx.restore();
+
+  // world space: actors, fx
+  ctx.save();
+  ctx.scale(z, z);
+  ctx.translate(-cam.x + G.shakeX, -cam.y + G.shakeY);
 
   // ground-level fx (shockwaves, rings) under actors
   G.fx.forEach((f) => {
@@ -2160,6 +2548,9 @@ function render() {
   });
 
   ctx.restore();
+
+  // dynamic lighting, dust, grade, foreground framing
+  drawLighting(ctx, cam);
 
   // screen-space flash
   if (G.flash > 0) {
@@ -2374,6 +2765,7 @@ function bossDefeated() {
 }
 
 /* ---------------- loop ---------------- */
+let fpsAcc = 0, fpsN = 0, qCool = 0;
 function frame(ts) {
   requestAnimationFrame(frame);
   if (!lastT) lastT = ts;
@@ -2382,6 +2774,16 @@ function frame(ts) {
   dt = Math.min(dt, 0.05);
   update(dt);
   render();
+  // adaptive quality keeps the frame rate up on weaker devices
+  fpsAcc += dt; fpsN++; qCool -= dt;
+  if (fpsAcc > 1.2) {
+    const f = fpsN / fpsAcc;
+    if (qCool <= 0) {
+      if (f < 52 && QUALITY > 0) { QUALITY--; qCool = 3; }
+      else if (f > 58.5 && QUALITY < 2) { QUALITY++; qCool = 6; }
+    }
+    fpsAcc = 0; fpsN = 0;
+  }
   // reset one-shot edges after the frame
   EDGE.atk = EDGE.heavy = EDGE.dodge = EDGE.rage = false;
 }
@@ -2440,6 +2842,7 @@ setInterval(() => {
 /* ---------------- boot ---------------- */
 resize();
 buildBackground();
+buildMidLayer();
 resetGame();
 checkOrientation();
 document.getElementById('controls').classList.add('hidden');
